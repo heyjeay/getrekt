@@ -1,6 +1,6 @@
 [package]
 name = "getrekt"
-version = "0.1.0"
+version = "0.1.26"
 description = "GetRekt - lightweight screen recorder"
 authors = ["Jeay"]
 edition = "2021"
@@ -22,7 +22,34 @@ chrono = { version = "0.4", default-features = false, features = ["clock"] }
 trash = "5"
 windows-capture = "2.0.1"
 wasapi = "0.24"
-windows = { version = "0.62", features = ["Win32_Foundation", "Win32_System_Threading", "Win32_UI_WindowsAndMessaging", "Win32_Graphics_Gdi", "Win32_Graphics_Dwm", "Win32_Storage_FileSystem", "Win32_Media_MediaFoundation", "Win32_System_Com", "Win32_Media_Audio", "Win32_UI_Shell"] }
+# P2P sharing: your PC serves posted clips, the watch page and replies directly.
+axum = { version = "0.8", features = ["ws"] }
+tower-http = { version = "0.6", features = ["fs", "cors"] }
+tokio = { version = "1", features = ["net", "sync", "time", "macros", "rt-multi-thread", "fs", "io-util", "process"] }
+igd-next = { version = "0.17", features = ["aio_tokio"] }
+rust-embed = "8"
+tower = { version = "0.5", features = ["util"] }
+mime_guess = "2"
+local-ip-address = "0.6"
+uuid = { version = "1", features = ["v4"] }
+futures-util = { version = "0.3", default-features = false, features = ["sink"] }
+windows = { version = "0.62", features = ["Win32_Foundation", "Win32_System_Threading", "Win32_System_JobObjects", "Win32_System_Diagnostics_Debug", "Win32_System_Registry", "Win32_System_DataExchange", "Win32_System_Diagnostics_ToolHelp", "Win32_UI_Input_KeyboardAndMouse", "Win32_Devices_Display", "Win32_UI_HiDpi", "Win32_UI_Input", "Win32_Security", "Win32_Security_Authorization", "Win32_System_LibraryLoader", "Win32_System_Kernel", "Win32_System_Memory", "Win32_UI_WindowsAndMessaging", "Win32_Graphics_Gdi", "Win32_Graphics_Dwm", "Win32_Storage_FileSystem", "Win32_Media_MediaFoundation", "Win32_System_Com", "Win32_Media_Audio", "Win32_UI_Shell", "Win32_System_Com_StructuredStorage", "Win32_System_Variant", "Win32_Security_Cryptography"] }
+tauri-plugin-updater = "2"
+tauri-plugin-single-instance = "2"
+discord-rich-presence = "1.1.0"
+tauri-plugin-autostart = "2.5.1"
+whisper-rs = "0.16"
+reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider", "stream", "multipart", "json", "form"] }
+png = "0.17"
+base64 = "0.22"
+sha2 = "0.10"
+# Sealing friend requests left in the directory for a PC that's off: the worker only ever holds
+# bytes it can't read. X25519 to agree a key, XChaCha20-Poly1305 to close the envelope.
+x25519-dalek = { version = "2", features = ["static_secrets"] }
+chacha20poly1305 = "0.10"
+getrandom = "0.2"
+# TLS for reqwest (built with `rustls-no-provider`); installed once at startup, see `net_init`.
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 
 [patch.crates-io]
 # Vendored with a small pause-timeline patch, see vendor/windows-capture/PATCHES.md
@@ -33,4 +60,11 @@ codegen-units = 1
 lto = true
 opt-level = 3
 panic = "abort"
-strip = true
+# Line tables go in a separate .pdb that never ships (the release script keeps it beside each
+# release), so a thread snapshot from a tester can be read. The exe itself is unchanged in size.
+debug = "line-tables-only"
+strip = "none"
+
+# Prototyping only: the Steam identity probe in examples/, never linked into the app itself.
+[dev-dependencies]
+steamworks = "0.11"

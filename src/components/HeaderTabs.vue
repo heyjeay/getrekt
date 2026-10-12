@@ -9,7 +9,7 @@ const { alert, dismiss } = useNotch()
 const emit = defineEmits<{ expanded: [open: boolean] }>()
 
 const TABS: { name: string; label: string; icon: IconName }[] = [
-  { name: 'library', label: 'Clips', icon: 'clips' },
+  { name: 'library', label: 'Media', icon: 'clips' },
   { name: 'feed', label: 'Feed', icon: 'stack' },
   { name: 'settings', label: 'Settings', icon: 'sliders' },
 ]

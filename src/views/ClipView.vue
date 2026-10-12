@@ -2,25 +2,34 @@
 import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import AppIcon from '@/components/icons/AppIcon.vue'
+import AdvancedStats from '@/components/AdvancedStats.vue'
+import ShareDialog from '@/components/ShareDialog.vue'
 import VideoPlayer from '@/components/VideoPlayer.vue'
 import RepliesPanel from '@/components/RepliesPanel.vue'
 import WaveMark from '@/components/WaveMark.vue'
 import { formatClock } from '@/composables/useRecorder'
 import { useLibrary, thumbSrc, videoSrc, type Recording } from '@/composables/useLibrary'
 import { useNotch } from '@/composables/useNotch'
+import { useQuickShare } from '@/composables/useQuickShare'
 import { useViewport } from '@/composables/useViewport'
+import { useSharing } from '@/composables/useSharing'
 import { log } from '@/config'
 
 const props = defineProps<{ id: string }>()
 const router = useRouter()
 const library = useLibrary()
 const { notify } = useNotch()
+const { shareClip } = useQuickShare()
 const { isWide } = useViewport()
+const { status: share, localHost } = useSharing()
 
 const clip = ref<Recording>()
 const missing = ref(false)
 // Docked open on wide windows; on narrow ones it's a drawer you pull out when you want it.
 const repliesOpen = ref(isWide.value)
+/** Video quality, smoothness and live capture numbers under the player. */
+const advancedOpen = ref(false)
+const shareOpen = ref(false)
 const title = ref('')
 const caption = ref('')
 const durationMs = ref(0)
@@ -51,11 +60,15 @@ async function saveField(field: 'title' | 'caption') {
 async function post() {
   if (!clip.value) return
   clip.value = await library.update(props.id, { posted: !clip.value.posted })
+  const sharing = share.value?.sharing
   notify({
     title: clip.value.posted ? 'Posted to your feed' : 'Removed from your feed',
-    detail: clip.value.title,
+    // Posting marks the clip shareable; friends only reach it while this PC is sharing.
+    detail: clip.value.posted && !sharing ? 'Turn on sharing in Settings so friends can watch' : clip.value.title,
     icon: clip.value.posted ? 'upload' : 'check',
-    action: clip.value.posted ? () => router.push({ name: 'feed' }) : undefined,
+    action: clip.value.posted
+      ? () => router.push(sharing ? { name: 'feed' } : { name: 'settings', hash: '#sharing' })
+      : undefined,
   })
 }
 
@@ -119,6 +132,45 @@ onMounted(async () => {
           </button>
           <button
             type="button"
+            class="gr-fill-muted flex h-9 items-center gap-2 rounded-xl px-3 text-xs font-bold text-stone-200 transition-all active:scale-95 sm:h-10"
+            title="TikTok, Shorts, Reels, YouTube, Discord, X"
+            @click="shareOpen = true"
+          >
+            <AppIcon name="send" :size="15" :stroke="2.2" />
+            <span class="hidden md:inline">Share</span>
+          </button>
+          <button
+            type="button"
+            class="gr-fill-muted flex h-9 items-center gap-2 rounded-xl px-3 text-xs font-bold text-stone-200 transition-all active:scale-95 sm:h-10"
+            aria-label="Copy a share link"
+            title="Copy a link anyone can watch it on, streamed from this PC"
+            @click="shareClip(clip.id)"
+          >
+            <AppIcon name="send" :size="15" :stroke="2.2" />
+            <span class="hidden md:inline">Share</span>
+          </button>
+          <RouterLink
+            :to="{ name: 'edit', params: { id: clip.id } }"
+            class="gr-fill-soft gr-shine flex h-9 items-center gap-2 rounded-xl px-3 text-xs font-bold text-white transition-all active:scale-95 sm:h-10"
+            title="Trim, filters, crop and more"
+          >
+            <AppIcon name="sliders" :size="15" :stroke="2.2" />
+            <span class="hidden md:inline">Edit</span>
+          </RouterLink>
+          <button
+            type="button"
+            class="flex h-9 items-center gap-2 rounded-xl px-3 text-xs font-bold transition-all active:scale-95 sm:h-10"
+            :class="advancedOpen ? 'gr-fill-soft text-white' : 'gr-fill-muted text-stone-200'"
+            :aria-expanded="advancedOpen"
+            aria-label="Advanced"
+            title="Video quality and smoothness"
+            @click="advancedOpen = !advancedOpen"
+          >
+            <AppIcon name="activity" :size="15" :stroke="2.2" />
+            <span class="hidden md:inline">Advanced</span>
+          </button>
+          <button
+            type="button"
             class="flex h-9 items-center gap-2 rounded-xl px-3 text-xs font-bold transition-all active:scale-95 sm:h-10"
             :class="repliesOpen ? 'gr-fill-soft text-white' : 'gr-fill-muted text-stone-200'"
             :aria-expanded="repliesOpen"
@@ -140,6 +192,10 @@ onMounted(async () => {
         @duration="durationMs = $event"
       />
 
+      <Transition name="fade">
+        <AdvancedStats v-if="advancedOpen" :clip-id="clip.id" :source-fps="clip.sourceFps" :open="advancedOpen" class="max-h-[45%] shrink-0 overflow-y-auto" />
+      </Transition>
+
       <!-- Caption -->
       <div class="gr-card flex items-center gap-4 rounded-2xl px-4 py-2.5 sm:px-5 sm:py-3">
         <WaveMark class="hidden h-8 w-10 shrink-0 text-[rgb(var(--accent-tint-rgb))] sm:block" />
@@ -158,6 +214,8 @@ onMounted(async () => {
       </div>
     </section>
 
+    <ShareDialog v-if="shareOpen" :clip="clip" @close="shareOpen = false" />
+
     <!-- Wide: docked beside the player. Narrow: a drawer over it, dismissed by the scrim. -->
     <Transition name="fade">
       <div
@@ -170,7 +228,9 @@ onMounted(async () => {
     <Transition name="panel">
       <RepliesPanel
         v-if="repliesOpen"
+        :key="localHost?.baseUrl ?? 'offline'"
         :clip-id="clip.id"
+        :host="localHost"
         class="shrink-0"
         :class="
           isWide

@@ -3,6 +3,10 @@ use std::sync::Mutex;
 use std::time::Duration;
 
 use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, WebviewWindow};
+use windows::Win32::Foundation::HWND;
+use windows::Win32::UI::WindowsAndMessaging::{
+    SetWindowPos, HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOOWNERZORDER, SWP_SHOWWINDOW,
+};
 
 use crate::config::{self, debug_log};
 use crate::settings::SettingsStore;
@@ -13,6 +17,9 @@ const HIDE_EVENT: &str = "island://hide";
 
 /// Length of the island's rise-out animation; the window is hidden once it has played.
 const HIDE_ANIMATION_MS: u64 = 520;
+/// While the island is up it re-claims the top of the z-order this often. Other always-on-top
+/// windows (overlays, the game itself, other apps' popups) that activate later land above it otherwise.
+const RAISE_EVERY_MS: u64 = 250;
 
 /// Bumped on every show; a pending hide only fires if nothing re-showed the island since.
 static GENERATION: AtomicU64 = AtomicU64::new(0);
@@ -41,11 +48,38 @@ fn place(win: &WebviewWindow, anchor: Option<(i32, i32)>) -> tauri::Result<()> {
     let size = win.outer_size()?;
     let area = monitor.work_area();
     let x = area.position.x + (area.size.width as i32 - size.width as i32) / 2;
-    win.set_position(PhysicalPosition::new(x, area.position.y))
+    let target = PhysicalPosition::new(x, area.position.y);
+    if win.outer_position().is_ok_and(|current| current == target) {
+        return Ok(());
+    }
+    win.set_position(target)
+}
+
+/// Puts the island above every other always-on-top window without taking focus from the game.
+/// `alwaysOnTop` alone only makes it topmost; among topmost windows the most recently raised wins.
+fn raise(app: &AppHandle) {
+    let handle = app.clone();
+    // On the UI thread, so it lands after the queued show().
+    let _ = app.run_on_main_thread(move || {
+        let Some(win) = window(&handle) else { return };
+        // Re-centre with the settled size: the first show on a scaled monitor (e.g. 125%) resizes the
+        // window after it was placed, which left it off to one side.
+        let anchor = *ANCHOR.lock().unwrap();
+        if let Err(e) = place(&win, anchor) {
+            debug_log!("island re-place failed: {e}");
+        }
+        let Ok(hwnd) = win.hwnd() else { return };
+        let flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_SHOWWINDOW;
+        if let Err(e) = unsafe { SetWindowPos(HWND(hwnd.0), Some(HWND_TOPMOST), 0, 0, 0, 0, flags) } {
+            debug_log!("island raise failed: {e}");
+        }
+    });
 }
 
 pub fn setup(app: &AppHandle) -> tauri::Result<()> {
     if let Some(win) = window(app) {
+        // Hidden until the first peek; nothing to draw.
+        crate::rendering::set_active(&win, false);
         // Belt and braces with tauri.conf.json: keep the island out of every recording.
         win.set_content_protected(true)?;
     }
@@ -70,10 +104,12 @@ pub fn peek(app: &AppHandle, anchor: Option<(i32, i32)>, visible_ms: u64) {
     let generation = GENERATION.fetch_add(1, Ordering::SeqCst) + 1;
 
     let was_visible = win.is_visible().unwrap_or(false);
+    crate::rendering::set_active(&win, true);
     if let Err(e) = place(&win, anchor).and_then(|_| win.show()) {
-        debug_log!("island show failed: {e}");
+        crate::logs::warn(format!("island show failed: {e}"));
         return;
     }
+    raise(app);
     let was_hiding = HIDING.swap(false, Ordering::SeqCst);
     if !was_visible || was_hiding {
         // Replays the drop-in, which otherwise only runs on first mount.
@@ -82,9 +118,16 @@ pub fn peek(app: &AppHandle, anchor: Option<(i32, i32)>, visible_ms: u64) {
 
     let app = app.clone();
     std::thread::spawn(move || {
-        std::thread::sleep(Duration::from_millis(visible_ms));
-        if GENERATION.load(Ordering::SeqCst) != generation {
-            return;
+        // Stay on top for the whole peek; a newer peek takes over this job.
+        let mut waited = 0;
+        while waited < visible_ms {
+            let step = RAISE_EVERY_MS.min(visible_ms - waited);
+            std::thread::sleep(Duration::from_millis(step));
+            waited += step;
+            if GENERATION.load(Ordering::SeqCst) != generation {
+                return;
+            }
+            raise(&app);
         }
         // Let the island rubber-band away before the window disappears under it.
         HIDING.store(true, Ordering::SeqCst);
@@ -93,6 +136,7 @@ pub fn peek(app: &AppHandle, anchor: Option<(i32, i32)>, visible_ms: u64) {
         if GENERATION.load(Ordering::SeqCst) == generation && HIDING.swap(false, Ordering::SeqCst) {
             if let Some(win) = window(&app) {
                 let _ = win.hide();
+                crate::rendering::set_active(&win, false);
             }
         }
     });
@@ -103,7 +147,8 @@ pub fn peek_status(app: &AppHandle, anchor: Option<(i32, i32)>) {
     peek(app, anchor, config::ISLAND_PEEK_MS);
 }
 
-/// For "finished" and "failed", which don't need to linger as long.
-pub fn peek_result(app: &AppHandle) {
-    peek(app, None, config::FINISHED_LINGER_MS);
+/// For "finished" and "failed", which don't need to linger as long. `anchor` is for results that
+/// didn't come from a recording (an instant replay save), so they show where the game is.
+pub fn peek_result(app: &AppHandle, anchor: Option<(i32, i32)>) {
+    peek(app, anchor, config::FINISHED_LINGER_MS);
 }

@@ -2,10 +2,27 @@
 import { computed, onUnmounted, ref } from 'vue'
 import AppIcon from './icons/AppIcon.vue'
 import { formatClock } from '@/composables/useRecorder'
-import { thumbSrc, type Recording } from '@/composables/useLibrary'
+import { formatSize } from '@/composables/useStorage'
 
-const props = defineProps<{ clip: Recording }>()
-const emit = defineEmits<{ open: []; reveal: []; delete: [] }>()
+/** Enough of a clip to draw a card: a local recording or one shared from another PC. */
+export interface CardClip {
+  title: string
+  durationMs: number
+  isGame: boolean
+  source: string
+  createdAt: number
+  posted?: boolean
+  /** Starred; absent for clips streamed from someone else's PC. */
+  starred?: boolean
+  /** File size; absent for clips streamed from someone else's PC. */
+  bytes?: number
+  /** Smart highlights found in it. */
+  highlights?: number
+}
+
+// `actions` (show in folder, delete) only make sense for clips on this PC.
+const props = withDefaults(defineProps<{ clip: CardClip; thumbUrl?: string; actions?: boolean }>(), { thumbUrl: '', actions: true })
+const emit = defineEmits<{ open: []; reveal: []; delete: []; share: [] }>()
 
 // Two-step delete instead of a modal: first click arms, second confirms.
 const armed = ref(false)
@@ -45,8 +62,8 @@ onUnmounted(() => clearTimeout(disarm))
     >
       <div class="relative aspect-video overflow-hidden rounded-[20px] bg-black">
         <img
-          v-if="props.clip.thumbPath"
-          :src="thumbSrc(props.clip)"
+          v-if="props.thumbUrl"
+          :src="props.thumbUrl"
           alt=""
           loading="lazy"
           draggable="false"
@@ -59,10 +76,19 @@ onUnmounted(() => clearTimeout(disarm))
         <div class="absolute inset-0 bg-gradient-to-t from-black/60 via-transparent to-transparent" />
 
         <span
-          class="gr-fill-soft absolute top-1/2 left-1/2 grid size-12 -translate-x-1/2 -translate-y-1/2 scale-75 place-items-center rounded-full opacity-0 shadow-[0_10px_30px_rgba(0,0,0,0.5)] transition-all duration-300 group-hover:scale-100 group-hover:opacity-100"
+          class="gr-fill-soft absolute top-1/2 left-1/2 grid size-12 -translate-x-1/2 -translate-y-1/2 scale-90 place-items-center rounded-full opacity-80 shadow-[0_10px_30px_rgba(0,0,0,0.5)] transition-all duration-300 group-hover:scale-100 group-hover:opacity-100"
           aria-hidden="true"
         >
           <AppIcon name="play" :size="20" filled :stroke="0" />
+        </span>
+
+        <!-- Starred: visible in the grid, not only in the viewer. -->
+        <span
+          v-if="props.clip.starred"
+          class="absolute top-2.5 right-2.5 grid size-6 place-items-center rounded-full bg-black/60 text-amber-300 backdrop-blur-md"
+          title="Starred"
+        >
+          <AppIcon name="star" :size="12" filled :stroke="0" />
         </span>
 
         <span
@@ -73,8 +99,18 @@ onUnmounted(() => clearTimeout(disarm))
           Posted
         </span>
 
-        <span class="absolute right-2.5 bottom-2.5 rounded-md bg-black/70 px-1.5 py-0.5 text-[11px] font-bold tabular-nums backdrop-blur-md">
-          {{ formatClock(props.clip.durationMs) }}
+        <span class="absolute right-2.5 bottom-2.5 flex items-center gap-1.5">
+          <span
+            v-if="props.clip.highlights"
+            class="flex items-center gap-1 rounded-md bg-[rgb(var(--accent-rgb)/0.85)] px-1.5 py-0.5 text-[11px] font-black text-white backdrop-blur-md"
+            :title="`${props.clip.highlights} highlight${props.clip.highlights === 1 ? '' : 's'} found`"
+          >
+            <AppIcon name="sparkle" :size="11" :stroke="2.4" />
+            {{ props.clip.highlights }}
+          </span>
+          <span class="rounded-md bg-black/70 px-1.5 py-0.5 text-[11px] font-bold tabular-nums backdrop-blur-md">
+            {{ formatClock(props.clip.durationMs) }}
+          </span>
         </span>
       </div>
 
@@ -87,14 +123,26 @@ onUnmounted(() => clearTimeout(disarm))
         </span>
         <div class="min-w-0 flex-1">
           <p class="truncate text-sm font-bold">{{ props.clip.title }}</p>
-          <p class="truncate text-[11px] text-stone-500">{{ props.clip.source || 'Recording' }} · {{ when }}</p>
+          <p class="truncate text-[11px] text-stone-500">
+            {{ props.clip.source || 'Recording' }} · {{ when }}<template v-if="props.clip.bytes"> · {{ formatSize(props.clip.bytes) }}</template>
+          </p>
         </div>
       </div>
     </button>
 
     <div
+      v-if="props.actions"
       class="absolute top-3.5 right-3.5 flex gap-1.5 opacity-0 transition-all duration-200 group-focus-within:opacity-100 group-hover:-translate-y-1 group-hover:opacity-100"
     >
+      <button
+        type="button"
+        aria-label="Copy a share link"
+        title="Copy a link anyone can watch it on, streamed from this PC"
+        class="grid size-8 place-items-center rounded-xl bg-black/60 text-stone-200 backdrop-blur-md transition hover:bg-black/80 hover:text-white"
+        @click="emit('share')"
+      >
+        <AppIcon name="send" :size="14" />
+      </button>
       <button
         type="button"
         aria-label="Show in folder"

@@ -1,0 +1,25 @@
+# whisper.cpp (captions) is built from source by whisper-rs-sys, which needs CMake and libclang.
+# Both are build tools only; nothing here ships to testers.
+[env]
+# CMake from Visual Studio; change this if yours lives elsewhere, or delete it if cmake is on PATH.
+CMAKE = 'C:\Program Files\Microsoft Visual Studio\18\Insiders\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin\cmake.exe'
+# libclang for generating the bindings, from `python -m pip install --user libclang`
+# (or point this at an LLVM install's bin folder).
+LIBCLANG_PATH = 'C:\Users\me\AppData\Roaming\Python\Python313\site-packages\clang\native'
+
+# Whisper (voice command, captions) is compiled by whisper-rs-sys, which hands every GGML_* variable
+# to its CMake build. By default GGML_NATIVE tunes it for THIS PC's CPU: on a Ryzen 7000 that meant
+# AVX-512, and GetRekt crashed outright on every CPU without it (Intel 12th-14th gen, older AMD) the
+# moment the voice command heard anything. Build for a baseline every gaming PC since 2013 has.
+# The release script refuses to ship if these ever stop applying.
+GGML_NATIVE = "OFF"
+GGML_AVX = "ON"
+GGML_AVX2 = "ON"
+GGML_FMA = "ON"
+GGML_F16C = "ON"
+GGML_BMI2 = "OFF"
+GGML_AVX512 = "OFF"
+GGML_AVX512_VBMI = "OFF"
+GGML_AVX512_VNNI = "OFF"
+GGML_AVX512_BF16 = "OFF"
+GGML_AVX_VNNI = "OFF"

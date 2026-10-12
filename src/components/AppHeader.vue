@@ -4,11 +4,17 @@ import appIcon from '@/assets/brand/app-icon.png'
 import HeaderTabs from './HeaderTabs.vue'
 import SourcePicker from './SourcePicker.vue'
 import RecordButton from './RecordButton.vue'
+import FriendsButton from './FriendsButton.vue'
+import ReplayButton from './ReplayButton.vue'
+import UpdatePill from './UpdatePill.vue'
+import { useUpdates } from '@/composables/useUpdates'
 import WindowControls from './WindowControls.vue'
 
 /** True while the capsule is announcing. Below lg the bar has no spare width, so the logo and
  *  actions step aside for the duration. The caption buttons never do: the window must stay closable. */
 const notchOpen = ref(false)
+/** Shown under the wordmark, so a tester can read their version off a screenshot. */
+const { version } = useUpdates()
 const stepAside = (open: boolean) =>
   open
     ? 'lg:opacity-100 lg:scale-100 lg:max-w-none lg:pointer-events-auto opacity-0 scale-90 max-w-0 overflow-hidden pointer-events-none'
@@ -36,8 +42,13 @@ const stepAside = (open: boolean) =>
           class="size-9 rounded-[12px] transition-transform duration-300 group-hover:scale-105 sm:size-11 sm:rounded-[14px]"
         />
         <!-- Held back to md: with tab labels arriving at sm, both don't fit a narrow window. -->
-        <span class="hidden text-lg font-black tracking-tight md:block lg:text-xl">
-          GET<span class="wordmark-red">REKT</span>
+        <span class="hidden leading-none md:block">
+          <span class="text-lg font-black tracking-tight lg:text-xl">
+            GET<span class="wordmark-red">REKT</span>
+          </span>
+          <span v-if="version" class="mt-1 block text-[10px] font-bold tracking-[0.18em] text-stone-500 transition-colors group-hover:text-stone-400">
+            v{{ version }}
+          </span>
         </span>
       </RouterLink>
     </div>
@@ -46,8 +57,11 @@ const stepAside = (open: boolean) =>
 
     <div class="nav-side justify-end gap-1.5 sm:gap-2.5" data-tauri-drag-region>
       <div class="flex shrink-0 items-center gap-1.5 transition-all duration-300 sm:gap-2.5" :class="stepAside(notchOpen)">
+        <UpdatePill />
         <SourcePicker />
+        <ReplayButton />
         <RecordButton />
+        <FriendsButton />
       </div>
       <WindowControls />
     </div>

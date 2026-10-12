@@ -5,6 +5,8 @@ import { isSelected, targetFor, useCapture, type Source } from '@/composables/us
 import { useSettings, type SystemAudio } from '@/composables/useSettings'
 import { useRecorder } from '@/composables/useRecorder'
 import { useNotch } from '@/composables/useNotch'
+import { useVoice } from '@/composables/useVoice'
+import ReclipIcon from './icons/ReclipIcon.vue'
 
 const capture = useCapture()
 const { detected, scanning, label, displays, games, windows } = capture
@@ -16,10 +18,12 @@ const open = ref(false)
 const root = ref<HTMLElement>()
 
 const audioModes: { value: SystemAudio; label: string }[] = [
+  { value: 'app', label: 'This app' },
   { value: 'all', label: 'Everything' },
-  { value: 'app', label: 'Game only' },
   { value: 'off', label: 'Off' },
 ]
+
+const voice = useVoice()
 
 function toggle() {
   open.value = !open.value
@@ -49,6 +53,7 @@ function onKey(event: KeyboardEvent) {
 onMounted(() => {
   // Detect once so the button can say "Fortnite" instead of "Auto detect" right away.
   capture.scan()
+  voice.load()
   document.addEventListener('pointerdown', onPointerDown)
   document.addEventListener('keydown', onKey)
 })
@@ -68,7 +73,7 @@ const icon = (s: Source): IconName => (s.kind === 'display' ? 'monitor' : s.isGa
       :disabled="isActive"
       title="What to record"
       :aria-label="`Record: ${label}`"
-      class="gr-fill-muted flex h-9 min-w-9 max-w-[240px] items-center justify-center gap-2 rounded-xl px-2.5 text-[13px] font-semibold transition-all outline-none focus-visible:ring-2 focus-visible:ring-[rgb(var(--accent-tint-rgb)/0.6)] active:scale-95 disabled:opacity-50 sm:h-11 sm:min-w-11 sm:rounded-[14px] md:pr-2.5 md:pl-3"
+      class="group gr-fill-muted flex h-9 w-9 max-w-[240px] items-center justify-center gap-2 rounded-xl text-[13px] font-semibold transition-all outline-none focus-visible:ring-2 focus-visible:ring-[rgb(var(--accent-tint-rgb)/0.6)] active:scale-95 disabled:opacity-50 sm:h-11 sm:w-11 sm:rounded-[14px] md:w-auto md:pr-2.5 md:pl-3"
       :class="{ '!border-[rgb(var(--accent-rgb)/0.35)]': open }"
       @click="toggle"
     >
@@ -79,8 +84,11 @@ const icon = (s: Source): IconName => (s.kind === 'display' ? 'monitor' : s.isGa
       />
       <!-- Label and extras only once there's room; narrow windows get an icon button. -->
       <span class="hidden truncate md:inline">{{ label }}</span>
-      <AppIcon v-if="settings.systemAudio !== 'off'" name="volume" :size="15" class="hidden shrink-0 text-white/50 xl:block" />
-      <AppIcon v-if="settings.microphone" name="mic" :size="15" class="hidden shrink-0 text-white/50 xl:block" />
+      <!-- What's being heard, revealed on hover (or while the menu is open) to keep the header calm. -->
+      <span v-if="settings.systemAudio !== 'off' || settings.microphone" class="extras" :class="{ 'extras-shown': open }">
+        <AppIcon v-if="settings.systemAudio !== 'off'" name="volume" :size="15" class="shrink-0" />
+        <AppIcon v-if="settings.microphone" name="mic" :size="15" class="shrink-0" />
+      </span>
       <AppIcon name="chevron" :size="15" class="hidden shrink-0 text-white/50 transition md:block" :class="{ 'rotate-180': open }" />
     </button>
 
@@ -159,12 +167,16 @@ const icon = (s: Source): IconName => (s.kind === 'display' ? 'monitor' : s.isGa
               type="button"
               class="rounded-md py-1.5 transition"
               :class="settings.systemAudio === mode.value ? 'gr-fill-soft text-white' : 'text-white/60 hover:text-white'"
-              :title="mode.value === 'app' ? 'Only the recorded app. Discord and music are left out.' : undefined"
+              :title="mode.value === 'app' ? 'Only the app you’re recording. Discord, music and other tabs are left out.' : mode.value === 'all' ? 'Everything you hear, including Discord and music' : undefined"
               @click="update({ systemAudio: mode.value })"
             >
               {{ mode.label }}
             </button>
           </div>
+          <!-- A whole display has no single app to isolate, so say what actually happens. -->
+          <p v-if="settings.systemAudio === 'app' && settings.target.mode === 'display'" class="-mt-1 mb-3 text-[11px] text-stone-500">
+            Recording a whole display, so all audio is captured. Pick a game or window to keep other apps out.
+          </p>
           <label class="flex cursor-pointer items-center gap-3 text-sm">
             <AppIcon name="mic" :size="16" class="text-white/60" />
             <span class="flex-1">Microphone</span>
@@ -174,7 +186,34 @@ const icon = (s: Source): IconName => (s.kind === 'display' ? 'monitor' : s.isGa
               :checked="settings.microphone"
               @change="update({ microphone: ($event.target as HTMLInputElement).checked })"
             />
-            <span class="relative h-5 w-9 rounded-full bg-white/15 transition peer-checked:bg-go peer-focus-visible:ring-2 peer-focus-visible:ring-white/60 after:absolute after:top-0.5 after:left-0.5 after:size-4 after:rounded-full after:bg-white after:transition peer-checked:after:translate-x-4" />
+            <span class="switch" />
+          </label>
+          <label class="mt-3 flex cursor-pointer items-center gap-3 text-sm" title="Say “clip that” to Reclip hands-free. Set where it posts in Settings → Social.">
+            <ReclipIcon :size="16" />
+            <span class="min-w-0 flex-1">
+              Say “clip that”
+              <span v-if="voice.downloading.value !== null" class="block text-[11px] text-stone-500">Getting the voice model · {{ voice.downloading.value }}%</span>
+              <span v-else-if="voice.error.value" class="block truncate text-[11px] text-rose-300">{{ voice.error.value }}</span>
+            </span>
+            <input
+              type="checkbox"
+              class="peer sr-only"
+              :checked="settings.voiceClip"
+              :disabled="voice.downloading.value !== null"
+              @change="voice.setEnabled(($event.target as HTMLInputElement).checked)"
+            />
+            <span class="switch" />
+          </label>
+          <label class="mt-3 flex cursor-pointer items-center gap-3 text-sm" title="Post every Reclip to the places picked in Settings → Social, after a 5-second countdown.">
+            <AppIcon name="send" :size="16" class="text-white/60" />
+            <span class="min-w-0 flex-1">Auto-post Reclips</span>
+            <input
+              type="checkbox"
+              class="peer sr-only"
+              :checked="settings.autoPost"
+              @change="update({ autoPost: ($event.target as HTMLInputElement).checked })"
+            />
+            <span class="switch" />
           </label>
         </div>
       </div>
@@ -185,6 +224,17 @@ const icon = (s: Source): IconName => (s.kind === 'display' ? 'monitor' : s.isGa
 <style scoped>
 @reference '../style.css';
 
+.extras {
+  @apply -ml-2 hidden max-w-0 shrink-0 items-center gap-2 overflow-hidden text-white/50 opacity-0 transition-all duration-200 ease-out xl:flex;
+}
+.group:hover .extras,
+.group:focus-visible .extras,
+.extras-shown {
+  @apply ml-0 max-w-12 opacity-100;
+}
+.switch {
+  @apply relative h-5 w-9 shrink-0 rounded-full bg-white/15 transition peer-checked:bg-[rgb(var(--accent-rgb))] peer-focus-visible:ring-2 peer-focus-visible:ring-white/60 after:absolute after:top-0.5 after:left-0.5 after:size-4 after:rounded-full after:bg-white after:transition peer-checked:after:translate-x-4;
+}
 .option {
   @apply flex w-full items-center gap-3 rounded-xl px-3 py-2 text-left text-sm transition hover:bg-white/5;
 }

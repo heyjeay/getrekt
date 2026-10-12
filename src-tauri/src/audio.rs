@@ -27,6 +27,8 @@ const LATENCY: Duration = Duration::from_millis(60);
 /// Cap per-source buffering; anything beyond this is clock drift and gets dropped.
 const MAX_BUFFERED: usize = (SAMPLE_RATE * CHANNELS / 4) as usize;
 const MIC_GAIN: f32 = 1.0;
+/// How long to wait before opening a source again after it drops out.
+const SOURCE_RETRY: Duration = Duration::from_secs(3);
 /// Device loopback hears our own start chime (~0.5s after trimming), so it's muted briefly after start/resume.
 const CHIME_GUARD: Duration = Duration::from_millis(700);
 
@@ -87,9 +89,27 @@ impl AudioCapture {
             }
             let stop = stop.clone();
             let spawned = std::thread::Builder::new().name("audio-source".into()).spawn(move || {
-                if let Err(e) = capture(&input, &buffer, &stop) {
-                    // A dead source just contributes silence; the recording carries on.
-                    debug_log!("audio source {input:?} failed: {e}");
+                // A source drops out when its device is taken exclusively, reset or unplugged. The
+                // recording carries on in silence, so keep reopening it instead of giving up for
+                // good: the reclip buffer runs for hours and would lose the mic for all of them.
+                let mut failures = 0u32;
+                while !stop.load(Ordering::Relaxed) {
+                    let recovered = failures > 0;
+                    let started = || {
+                        if recovered {
+                            crate::logs::info(format!("audio source {input:?} is back"));
+                        }
+                    };
+                    match capture(&input, &buffer, &stop, &started) {
+                        Ok(()) => break,
+                        Err(e) => {
+                            failures += 1;
+                            if failures == 1 || failures % 20 == 0 {
+                                crate::logs::warn(format!("audio source {input:?} failed ({failures}): {e}"));
+                            }
+                            std::thread::sleep(SOURCE_RETRY);
+                        }
+                    }
                 }
             });
             if let Ok(handle) = spawned {
@@ -116,7 +136,7 @@ impl AudioCapture {
     }
 }
 
-fn capture(input: &Input, buffer: &Buffer, stop: &AtomicBool) -> Result<(), BoxError> {
+fn capture(input: &Input, buffer: &Buffer, stop: &AtomicBool, on_start: &dyn Fn()) -> Result<(), BoxError> {
     initialize_mta().ok()?;
 
     let format = WaveFormat::new(32, 32, &SampleType::Float, SAMPLE_RATE as usize, CHANNELS as usize, None);
@@ -143,6 +163,7 @@ fn capture(input: &Input, buffer: &Buffer, stop: &AtomicBool) -> Result<(), BoxE
     let reader = client.get_audiocaptureclient()?;
     client.start_stream()?;
     debug_log!("audio source {input:?} started");
+    on_start();
 
     let block = format.get_blockalign() as usize;
     let mut bytes = Vec::new();
@@ -188,6 +209,31 @@ fn on_mta_thread<T: Send + 'static>(job: impl FnOnce() -> Result<T, BoxError> + 
     .map_err(|_| "audio device thread panicked".to_string())?
 }
 
+/// Microphones Windows can record from, for the voice command's picker.
+pub fn input_devices() -> Result<Vec<OutputDevice>, String> {
+    on_mta_thread(|| {
+        let enumerator = DeviceEnumerator::new()?;
+        let default_id = enumerator.get_default_device(&Direction::Capture)?.get_id()?;
+        let mut devices = Vec::new();
+        for device in &enumerator.get_device_collection(&Direction::Capture)? {
+            let device = device?;
+            if !matches!(device.get_state()?, DeviceState::Active) {
+                continue;
+            }
+            let id = device.get_id()?;
+            let name = device.get_friendlyname()?;
+            let lower = name.to_lowercase();
+            devices.push(OutputDevice {
+                is_default: id == default_id,
+                is_virtual: VIRTUAL_MARKERS.iter().any(|m| lower.contains(m)),
+                id,
+                name,
+            });
+        }
+        Ok(devices)
+    })
+}
+
 pub fn output_devices() -> Result<Vec<OutputDevice>, String> {
     on_mta_thread(|| {
         let enumerator = DeviceEnumerator::new()?;
@@ -220,7 +266,7 @@ pub fn resolve_outputs(preferred: Option<&str>) -> Vec<Input> {
     let devices = match output_devices() {
         Ok(devices) => devices,
         Err(e) => {
-            debug_log!("listing audio devices failed: {e}");
+            crate::logs::warn(format!("listing audio devices failed: {e}"));
             return Vec::new();
         }
     };

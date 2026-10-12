@@ -1,4 +1,5 @@
 import { ref } from 'vue'
+import { appLog } from '@/logger'
 import type { IconName } from '@/components/icons/AppIcon.vue'
 
 export interface NotchAlert {
@@ -21,6 +22,8 @@ function dismiss() {
 }
 
 function notify(next: NotchAlert, ms = 4500) {
+  // Every problem shown to the user goes in the log too, so a support log tells the same story.
+  if (next.tone === 'bad') appLog('warn', `shown: ${next.title}${next.detail ? ` · ${next.detail}` : ''}`)
   clearTimeout(timer)
   alert.value = { ...next, id: ++seq }
   timer = window.setTimeout(dismiss, ms)

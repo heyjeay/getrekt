@@ -1,20 +1,43 @@
 <script setup lang="ts">
-import { computed, onUnmounted, ref, watch } from 'vue'
+import { computed, effectScope, onUnmounted, ref, shallowRef, watch, type EffectScope } from 'vue'
 import AppIcon from './icons/AppIcon.vue'
 import WaveMark from './WaveMark.vue'
+import UserAvatar from './UserAvatar.vue'
 import { formatCount, useSocial } from '@/composables/useSocial'
-import { useLibrary, thumbSrc, videoSrc, type Recording } from '@/composables/useLibrary'
+import { useLibrary } from '@/composables/useLibrary'
 import { useFeedMuted } from '@/composables/useFeedMuted'
+import type { FeedPost } from '@/composables/useFeed'
+import { clipThumbUrl, clipVideoUrl } from '@/p2p/host'
 
-const props = defineProps<{ clip: Recording; active: boolean; repliesOpen: boolean }>()
+const props = defineProps<{ post: FeedPost; active: boolean; repliesOpen: boolean }>()
 const emit = defineEmits<{ replies: [] }>()
+
+// Only clip posts reach this card; FeedShot draws the screenshots.
+const clip = computed(() => props.post.clip!)
+const videoUrl = computed(() => clipVideoUrl(props.post.host, clip.value.id))
+const thumbUrl = computed(() => clipThumbUrl(props.post.host, clip.value.id))
 
 // One mute switch for the whole feed, like any short-video app: unmute once and every clip you
 // scroll to plays with sound. Only the on-screen card plays, so clips never talk over each other.
 const feedMuted = useFeedMuted()
 
-const { stats, toggleLike } = useSocial(props.clip.id)
 const { reveal } = useLibrary()
+
+// Stay off the owner's PC until the card is actually on screen: scrolling past shouldn't count as
+// a view or hold a socket open. Once joined, keep it for this card's life so likes stay live.
+const live = shallowRef<ReturnType<typeof useSocial> | null>(null)
+let scope: EffectScope | undefined
+watch(
+  () => props.active,
+  (active) => {
+    if (!active || scope) return
+    scope = effectScope()
+    live.value = scope.run(() => useSocial(props.post.host, props.post.room, clip.value)) ?? null
+  },
+  { immediate: true },
+)
+const stats = computed(() => live.value?.stats.value ?? { likes: clip.value.likes, views: clip.value.views, liked: false })
+const toggleLike = () => live.value?.toggleLike()
 
 const video = ref<HTMLVideoElement>()
 const progress = ref(0)
@@ -73,8 +96,8 @@ function onPause() {
 
 const counts = computed(() => ({
   likes: formatCount(stats.value.likes),
-  comments: formatCount(stats.value.comments),
-  shares: formatCount(stats.value.shares),
+  replies: formatCount(live.value?.replies.value.length ?? clip.value.replies),
+  views: formatCount(stats.value.views),
 }))
 
 function togglePlay() {
@@ -85,6 +108,7 @@ function togglePlay() {
 }
 
 onUnmounted(() => {
+  scope?.stop()
   cancelAnimationFrame(frame)
   if (video.value) {
     video.value.pause()
@@ -98,7 +122,13 @@ onUnmounted(() => {
   <div class="flex h-full max-w-full items-end gap-2.5 sm:gap-4">
     <div class="flex h-full flex-col">
       <div class="mb-2 flex items-center gap-3 sm:mb-3">
-        <h2 class="w-0 min-w-0 flex-1 truncate text-base font-black tracking-tight sm:text-xl">{{ clip.title }}</h2>
+        <UserAvatar :name="post.mine ? 'You' : post.author" :size="32" class="shrink-0" />
+        <div class="w-0 min-w-0 flex-1">
+          <h2 class="truncate text-base leading-tight font-black tracking-tight sm:text-lg">{{ clip.title }}</h2>
+          <p class="truncate text-[11px] text-stone-500">
+            {{ post.mine ? 'Your clip' : `From ${post.author}'s PC` }} · {{ clip.source || 'Recording' }}
+          </p>
+        </div>
         <button
           type="button"
           class="flex shrink-0 items-center gap-2 rounded-xl px-2 py-1 text-xs font-bold transition hover:bg-white/5"
@@ -114,8 +144,8 @@ onUnmounted(() => {
       <div class="relative aspect-[9/16] min-h-0 flex-1 overflow-hidden rounded-2xl border border-white/[0.06] bg-black">
         <video
           ref="video"
-          :src="videoSrc(clip)"
-          :poster="thumbSrc(clip) || undefined"
+          :src="videoUrl"
+          :poster="thumbUrl"
           preload="metadata"
           loop
           playsinline
@@ -173,11 +203,20 @@ onUnmounted(() => {
       <button type="button" title="Replies" class="gr-fill-muted grid size-11 place-items-center rounded-2xl transition-all active:scale-90 sm:size-12" @click="emit('replies')">
         <AppIcon name="comment" :size="19" filled :stroke="0" />
       </button>
-      <span class="mb-2">{{ counts.comments }}</span>
-      <button type="button" title="Show in folder" class="gr-fill-muted grid size-11 place-items-center rounded-2xl transition-all active:scale-90 sm:size-12" @click="reveal(clip.id)">
-        <AppIcon name="upload" :size="18" />
+      <span class="mb-2">{{ counts.replies }}</span>
+      <div class="gr-fill-muted grid size-11 place-items-center rounded-2xl sm:size-12" title="Views">
+        <AppIcon name="users" :size="18" />
+      </div>
+      <span :class="{ 'mb-2': post.mine }">{{ counts.views }}</span>
+      <button
+        v-if="post.mine"
+        type="button"
+        title="Show in folder"
+        class="gr-fill-muted grid size-11 place-items-center rounded-2xl transition-all active:scale-90 sm:size-12"
+        @click="reveal(clip.id)"
+      >
+        <AppIcon name="folder" :size="18" />
       </button>
-      <span>{{ counts.shares }}</span>
     </div>
   </div>
 </template>

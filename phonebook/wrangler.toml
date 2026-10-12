@@ -1,0 +1,8 @@
+name = "s"
+main = "src/index.js"
+compatibility_date = "2026-09-01"
+
+# Addresses only, each expiring on its own; nothing here is worth reading.
+[[kv_namespaces]]
+binding = "HOSTS"
+id = "c04c758c9dc944d68b173c2e132dbe8e"

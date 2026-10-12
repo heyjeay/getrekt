@@ -21,6 +21,13 @@ export default defineConfig({
   envPrefix: ['VITE_', 'TAURI_ENV_'],
   build: {
     target: 'chrome120',
+    rollupOptions: {
+      // The app, plus the page your PC serves to friends' browsers (see src-tauri/src/share).
+      input: {
+        main: fileURLToPath(new URL('./index.html', import.meta.url)),
+        watch: fileURLToPath(new URL('./watch.html', import.meta.url)),
+      },
+    },
     minify: !process.env.TAURI_ENV_DEBUG,
     sourcemap: !!process.env.TAURI_ENV_DEBUG,
   },

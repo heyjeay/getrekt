@@ -4,11 +4,12 @@ import AppIcon from './icons/AppIcon.vue'
 import ChatMessage from './ChatMessage.vue'
 import UserAvatar from './UserAvatar.vue'
 import { useSocial } from '@/composables/useSocial'
-import { log } from '@/config'
+import type { HostRef } from '@/p2p/host'
 
-const props = defineProps<{ clipId: string }>()
+// `host` is the PC that owns the clip: this one for your own clips, a friend's for theirs.
+const props = defineProps<{ clipId: string; host: HostRef | null }>()
 
-const { replies, participants, typing, load, send } = useSocial(props.clipId)
+const { replies, participants, typing, state, loaded, error, send, notifyTyping } = useSocial(props.host, props.clipId)
 
 const tabs = ['replies', 'participants'] as const
 const tab = ref<(typeof tabs)[number]>('replies')
@@ -30,14 +31,7 @@ async function submit() {
 watch(() => [replies.value.length, typing.value], scrollToEnd)
 watch(tab, (t) => t === 'replies' && scrollToEnd())
 
-onMounted(async () => {
-  try {
-    await load()
-  } catch (error) {
-    log('failed to load replies', error)
-  }
-  scrollToEnd()
-})
+onMounted(scrollToEnd)
 </script>
 
 <template>
@@ -72,13 +66,26 @@ onMounted(async () => {
 
     <div class="my-5 flex items-center gap-3">
       <span class="h-px flex-1 bg-white/[0.07]" />
-      <span class="gr-label">Recently</span>
+      <span class="gr-label flex items-center gap-1.5">
+        <span
+          class="size-1.5 rounded-full"
+          :class="state === 'open' ? 'bg-done' : state === 'connecting' ? 'animate-pulse bg-paused' : 'bg-stone-600'"
+        />
+        {{ state === 'open' ? 'Live' : state === 'connecting' ? 'Connecting' : 'Offline' }}
+      </span>
       <span class="h-px flex-1 bg-white/[0.07]" />
     </div>
 
     <div v-if="tab === 'replies'" ref="list" class="scroll-fade -mr-3 flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto pr-3 pb-2">
       <ChatMessage v-for="reply in replies" :key="reply.id" :reply="reply" />
-      <div v-if="!replies.length" class="m-auto text-center">
+      <div v-if="!replies.length && (state === 'offline' || error)" class="m-auto max-w-[240px] text-center">
+        <div class="gr-fill-muted mx-auto mb-3 grid size-12 place-items-center rounded-2xl text-stone-400">
+          <AppIcon name="close" :size="20" />
+        </div>
+        <p class="text-sm font-bold">{{ error ? "Can't open replies" : 'Their PC is offline' }}</p>
+        <p class="text-xs text-stone-500">{{ error ?? 'Replies live on the PC that shared this clip. Retrying…' }}</p>
+      </div>
+      <div v-else-if="!replies.length && loaded" class="m-auto text-center">
         <div class="gr-fill-muted mx-auto mb-3 grid size-12 place-items-center rounded-2xl text-[rgb(var(--accent-tint-rgb))]">
           <AppIcon name="comment" :size="20" />
         </div>
@@ -88,20 +95,20 @@ onMounted(async () => {
     </div>
 
     <ul v-else class="-mr-3 flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto pr-3">
-      <li v-for="p in participants" :key="p.name" class="gr-card flex items-center gap-3 rounded-2xl p-3">
+      <li v-if="!participants.length" class="m-auto text-center text-sm text-stone-500">
+        {{ state === 'open' ? 'Nobody else is watching right now.' : 'Not connected.' }}
+      </li>
+      <li v-for="p in participants" :key="p.clientId" class="gr-card flex items-center gap-3 rounded-2xl p-3">
         <div class="relative">
-          <UserAvatar :name="p.name" :src="p.avatar" :size="40" />
-          <span
-            class="absolute -right-0.5 -bottom-0.5 size-3 rounded-full ring-[3px] ring-[rgb(var(--surface-2-rgb))]"
-            :class="p.online ? 'bg-done' : 'bg-stone-600'"
-          />
+          <UserAvatar :name="p.name" :size="40" />
+          <span class="absolute -right-0.5 -bottom-0.5 size-3 rounded-full bg-done ring-[3px] ring-[rgb(var(--surface-2-rgb))]" />
         </div>
         <div class="min-w-0 flex-1">
           <p class="truncate text-sm font-bold">{{ p.name }}</p>
-          <p class="text-[11px] text-stone-500">{{ p.online ? 'Online' : 'Offline' }}</p>
+          <p class="text-[11px] text-stone-500">Watching now</p>
         </div>
         <span
-          v-if="p.role === 'Creator'"
+          v-if="p.isHost"
           class="rounded-full bg-[rgb(var(--accent-rgb)/0.15)] px-2 py-0.5 text-[10px] font-black tracking-wider text-[rgb(var(--accent-tint-rgb))] uppercase"
         >
           Creator
@@ -140,14 +147,16 @@ onMounted(async () => {
         v-model="draft"
         type="text"
         maxlength="500"
-        placeholder="Write a reply…"
+        :placeholder="state === 'open' ? 'Write a reply…' : 'Waiting for their PC…'"
+        :disabled="state !== 'open'"
         aria-label="Write a reply"
-        class="min-w-0 flex-1 bg-transparent px-1 text-sm outline-none placeholder:text-stone-500"
+        class="min-w-0 flex-1 bg-transparent px-1 text-sm outline-none placeholder:text-stone-500 disabled:cursor-not-allowed"
+        @input="notifyTyping"
       />
       <button
         type="submit"
         title="Send"
-        :disabled="!draft.trim()"
+        :disabled="!draft.trim() || state !== 'open'"
         class="grid size-10 shrink-0 place-items-center rounded-xl transition-all active:scale-90 disabled:opacity-40"
         :class="draft.trim() ? 'gr-fill-soft gr-shine text-white' : 'bg-white/[0.04] text-stone-500'"
       >

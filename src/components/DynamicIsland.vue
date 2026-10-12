@@ -8,14 +8,18 @@ const props = defineProps<{
   failed?: boolean
   /** False when nothing was written, e.g. a hotkey start that couldn't find the game. */
   saved?: boolean
+  /** Replaces the finished wording, e.g. "Recliped" after an instant replay save. */
+  finishedLabel?: { saved: string; failed: string }
 }>()
 const emit = defineEmits<{ toggle: []; stop: []; open: [] }>()
 
 const copy = computed(() => {
   if (props.phase === 'recording') return { label: 'Screen Recording', color: 'var(--color-rec)' }
   if (props.phase === 'paused') return { label: 'Recording Paused', color: 'var(--color-paused)' }
-  if (props.failed) return { label: props.saved ? 'Saved With Errors' : 'Recording Failed', color: 'var(--color-rec)' }
-  return { label: 'Recording Finished', color: 'var(--color-done)' }
+  if (props.failed) {
+    return { label: props.finishedLabel?.failed ?? (props.saved ? 'Saved With Errors' : 'Recording Failed'), color: 'var(--color-rec)' }
+  }
+  return { label: props.finishedLabel?.saved ?? 'Recording Finished', color: 'var(--color-done)' }
 })
 
 const live = computed(() => props.phase !== 'finished')

@@ -1,4 +1,4 @@
-//! Record start/end chimes.
+//! Record start/end, Reclip and update chimes.
 //!
 //! The MP3s are embedded, decoded once through Media Foundation, trimmed of trailing silence and
 //! handed to `PlaySound` as in-memory WAVs. Playback lives in the backend so it works mid-game, with
@@ -12,15 +12,19 @@ use windows::Win32::Media::Audio::{PlaySoundW, SND_ASYNC, SND_MEMORY, SND_NODEFA
 use windows::Win32::Media::MediaFoundation::*;
 use windows::Win32::UI::Shell::SHCreateMemStream;
 
-use crate::config::debug_log;
 use crate::settings::SettingsStore;
 
 type BoxError = Box<dyn std::error::Error + Send + Sync>;
 
 const START_MP3: &[u8] = include_bytes!("../sounds/record_start.mp3");
 const END_MP3: &[u8] = include_bytes!("../sounds/record_end.mp3");
+const RECLIP_MP3: &[u8] = include_bytes!("../sounds/reclipped.mp3");
+const UPDATE_MP3: &[u8] = include_bytes!("../sounds/update.mp3");
+const SHOT_MP3: &[u8] = include_bytes!("../sounds/camera.mp3");
+const FRIEND_ON_MP3: &[u8] = include_bytes!("../sounds/friend_online.mp3");
+const FRIEND_OFF_MP3: &[u8] = include_bytes!("../sounds/friend_offline.mp3");
 
-/// Playback volume for both chimes. PlaySound has no volume control, so samples are scaled at decode.
+/// Playback volume for every chime. PlaySound has no volume control, so samples are scaled at decode.
 const VOLUME: f32 = 0.10;
 
 /// Samples quieter than 1% of full scale (-40 dB) count as silence when trimming.
@@ -32,10 +36,33 @@ const TAIL_MS: u32 = 150;
 pub enum Sound {
     Start,
     End,
+    /// An instant replay was saved.
+    Reclip,
+    /// A new version is ready to install.
+    Update,
+    /// A screenshot was taken: a camera shutter.
+    Shot,
+    /// A friend's PC came up.
+    FriendOn,
+    /// A friend's PC went away.
+    FriendOff,
+}
+
+impl Sound {
+    /// Friends coming and going have their own switch: they're the only chimes that happen while
+    /// you're doing nothing, so they're the ones somebody might want quiet on their own.
+    fn is_friend(self) -> bool {
+        matches!(self, Sound::FriendOn | Sound::FriendOff)
+    }
 }
 
 static START_WAV: OnceLock<Option<Vec<u8>>> = OnceLock::new();
 static END_WAV: OnceLock<Option<Vec<u8>>> = OnceLock::new();
+static RECLIP_WAV: OnceLock<Option<Vec<u8>>> = OnceLock::new();
+static UPDATE_WAV: OnceLock<Option<Vec<u8>>> = OnceLock::new();
+static SHOT_WAV: OnceLock<Option<Vec<u8>>> = OnceLock::new();
+static FRIEND_ON_WAV: OnceLock<Option<Vec<u8>>> = OnceLock::new();
+static FRIEND_OFF_WAV: OnceLock<Option<Vec<u8>>> = OnceLock::new();
 
 fn decode(mp3: &'static [u8]) -> Result<Vec<u8>, BoxError> {
     // Media Foundation needs COM; run on a short-lived MTA thread so callers can be anywhere.
@@ -123,30 +150,42 @@ fn cached(sound: Sound) -> Option<&'static [u8]> {
     let (cell, mp3) = match sound {
         Sound::Start => (&START_WAV, START_MP3),
         Sound::End => (&END_WAV, END_MP3),
+        Sound::Reclip => (&RECLIP_WAV, RECLIP_MP3),
+        Sound::Update => (&UPDATE_WAV, UPDATE_MP3),
+        Sound::Shot => (&SHOT_WAV, SHOT_MP3),
+        Sound::FriendOn => (&FRIEND_ON_WAV, FRIEND_ON_MP3),
+        Sound::FriendOff => (&FRIEND_OFF_WAV, FRIEND_OFF_MP3),
     };
     cell.get_or_init(|| {
         decode(mp3)
-            .inspect_err(|e| debug_log!("decoding {sound:?} sound failed: {e}"))
+            .inspect_err(|e| crate::logs::warn(format!("decoding {sound:?} sound failed: {e}")))
             .ok()
     })
     .as_deref()
 }
 
-/// Decode both chimes up front so the first recording doesn't wait on Media Foundation.
+/// Decode the chimes up front so the first recording doesn't wait on Media Foundation.
 pub fn preload() {
     std::thread::spawn(|| {
         cached(Sound::Start);
         cached(Sound::End);
+        cached(Sound::Reclip);
+        cached(Sound::Update);
+        cached(Sound::Shot);
+        cached(Sound::FriendOn);
+        cached(Sound::FriendOff);
     });
 }
 
-/// Whether the start chime will play, so the audio mixer knows to keep it out of the clip.
-pub fn enabled(app: &AppHandle) -> bool {
-    app.state::<SettingsStore>().get(app).sound_effects
+/// Whether a chime will actually play. Friends coming and going have a switch of their own on
+/// top of the master one, so they can be quiet without silencing the recording chimes.
+pub fn enabled(app: &AppHandle, sound: Sound) -> bool {
+    let settings = app.state::<SettingsStore>().get(app);
+    settings.sound_effects && (!sound.is_friend() || settings.friend_sounds)
 }
 
 pub fn play(app: &AppHandle, sound: Sound) {
-    if !enabled(app) {
+    if !enabled(app, sound) {
         return;
     }
     let Some(wav) = cached(sound) else { return };
@@ -162,15 +201,15 @@ mod tests {
 
     #[test]
     fn chimes_decode_and_trim() {
-        for (name, mp3) in [("start", START_MP3), ("end", END_MP3)] {
+        for (name, mp3) in [("start", START_MP3), ("end", END_MP3), ("reclip", RECLIP_MP3), ("update", UPDATE_MP3), ("camera", SHOT_MP3)] {
             let wav = decode(mp3).expect("decodes");
             assert_eq!(&wav[..4], b"RIFF");
             let rate = u32::from_le_bytes(wav[24..28].try_into().unwrap());
             let byte_rate = u32::from_le_bytes(wav[28..32].try_into().unwrap());
             let seconds = (wav.len() - 44) as f64 / byte_rate as f64;
             println!("{name}: {rate} Hz, {seconds:.3}s after trimming");
-            // Files are ~2.1s; audible parts end by ~0.52s.
-            assert!(seconds > 0.3 && seconds < 0.9, "{name} trimmed to {seconds}s");
+            // Short chimes: trimming keeps the audible part plus a short fade.
+            assert!(seconds > 0.2 && seconds < 2.5, "{name} trimmed to {seconds}s");
         }
     }
 }

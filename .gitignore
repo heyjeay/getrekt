@@ -2,3 +2,7 @@ node_modules/
 dist/
 .env
 *.log
+# Staged release files (scripts/release.mjs)
+release/
+# wrangler keeps its local dev state here; it is a cache, not source.
+.wrangler/

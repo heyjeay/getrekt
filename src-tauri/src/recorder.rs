@@ -21,6 +21,8 @@ use crate::audio::{self, AudioCapture, Input};
 use crate::config::{self, debug_log};
 use crate::island;
 use crate::library::{self, RecordingMeta};
+use crate::pacing::{self, Pacer};
+use crate::stats::{CaptureFormat, FrameCounters, LiveCapture};
 use crate::settings::{AppSettings, SystemAudio};
 use crate::sounds::{self, Sound};
 use crate::sources::{self, Item};
@@ -71,8 +73,10 @@ pub struct CaptureFlags {
     with_audio: bool,
     fps: u32,
     bitrate_scale: f64,
+    full_range: bool,
     paused: Arc<AtomicBool>,
     ready: Arc<AtomicBool>,
+    counters: Arc<FrameCounters>,
 }
 
 pub struct Capture {
@@ -84,15 +88,17 @@ pub struct Capture {
     with_audio: bool,
     fps: u32,
     bitrate_scale: f64,
+    full_range: bool,
     paused: Arc<AtomicBool>,
     ready: Arc<AtomicBool>,
     /// Set while frames are being dropped for a pause, so the next frame can close the gap.
     gap_open: bool,
+    pacer: Pacer,
     first_ts: Option<i64>,
-    last_ts: i64,
     thumb_path: PathBuf,
     thumbs_written: u8,
     failed: bool,
+    counters: Arc<FrameCounters>,
 }
 
 impl GraphicsCaptureApiHandler for Capture {
@@ -109,14 +115,16 @@ impl GraphicsCaptureApiHandler for Capture {
             with_audio: flags.with_audio,
             fps: flags.fps,
             bitrate_scale: flags.bitrate_scale,
+            full_range: flags.full_range,
             paused: flags.paused,
             ready: flags.ready,
             gap_open: false,
+            pacer: Pacer::new(flags.fps),
             first_ts: None,
-            last_ts: 0,
             thumb_path: flags.thumb_path,
             thumbs_written: 0,
             failed: false,
+            counters: flags.counters,
         })
     }
 
@@ -127,7 +135,7 @@ impl GraphicsCaptureApiHandler for Capture {
         if let Err(error) = self.handle_frame(frame) {
             // Finalise what we have instead of leaving the island stuck on "recording".
             self.failed = true;
-            debug_log!("capture failed: {error}");
+            crate::logs::warn(format!("capture failed: {error}"));
             stop_in_background(&self.app, Some(error.to_string()));
         }
         Ok(())
@@ -139,6 +147,59 @@ impl GraphicsCaptureApiHandler for Capture {
         stop_in_background(&self.app, None);
         Ok(())
     }
+}
+
+/// Everything needed to make an encoder, so the replay buffer can build identical ones off-thread.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct EncoderSpec {
+    /// Capture size (even).
+    pub width: u32,
+    pub height: u32,
+    pub fps: u32,
+    pub bitrate_scale: f64,
+    pub with_audio: bool,
+    /// Leave the picture at 0-255 rather than squeezing it into what players expect.
+    pub full_range: bool,
+}
+
+/// H.264 + AAC MP4 writer for one capture. Returns the encoded (possibly downscaled) size.
+pub fn build_encoder(spec: &EncoderSpec, path: &std::path::Path) -> Result<(VideoEncoder, (u32, u32)), BoxError> {
+    let (out_width, out_height) = config::encode_size(spec.width, spec.height);
+    let audio_settings = if spec.with_audio {
+        AudioSettingsBuilder::default().sample_rate(audio::SAMPLE_RATE).channel_count(audio::CHANNELS).bit_per_sample(16)
+    } else {
+        AudioSettingsBuilder::default().disabled(true)
+    };
+    let encoder = VideoEncoder::new(
+        VideoSettingsBuilder::new(spec.width, spec.height)
+            // H.264 plays everywhere (WebView2, Discord, phones) without the HEVC extension.
+            .sub_type(VideoSettingsSubType::H264)
+            // Scaled on the GPU by Media Foundation when the capture exceeds H.264 limits.
+            .output_size(out_width, out_height)
+            .frame_rate(spec.fps)
+            .bitrate(config::bitrate_for(out_width, out_height, spec.fps, spec.bitrate_scale))
+            // Squeezed into the range players expect, unless somebody wants the raw thing.
+            .studio_range(!spec.full_range),
+        audio_settings,
+        ContainerSettingsBuilder::default(),
+        path,
+    )?;
+    debug_log!("encoder ready {}x{} -> {out_width}x{out_height}, audio: {}", spec.width, spec.height, spec.with_audio);
+    Ok((encoder, (out_width, out_height)))
+}
+
+/// The audio sources a capture should mix, from settings and what's being recorded.
+pub fn audio_inputs(settings: &AppSettings, pid: Option<u32>) -> Vec<Input> {
+    let mut inputs = Vec::new();
+    match (settings.system_audio, pid) {
+        (SystemAudio::App, Some(pid)) => inputs.push(Input::Process(pid)),
+        (SystemAudio::App, None) | (SystemAudio::All, _) => inputs.extend(audio::resolve_outputs(settings.audio_output.as_deref())),
+        (SystemAudio::Off, _) => {}
+    }
+    if settings.microphone {
+        inputs.push(Input::Microphone);
+    }
+    inputs
 }
 
 fn stop_in_background(app: &AppHandle, error: Option<String>) {
@@ -153,32 +214,12 @@ impl Capture {
     /// GetWindowRect, and games can change resolution before recording starts).
     fn create_encoder(&mut self, frame: &Frame) -> Result<(), BoxError> {
         let (width, height) = (frame.width() & !1, frame.height() & !1);
-        let (out_width, out_height) = config::encode_size(width, height);
-        let audio_settings = if self.with_audio {
-            AudioSettingsBuilder::default()
-                .sample_rate(audio::SAMPLE_RATE)
-                .channel_count(audio::CHANNELS)
-                .bit_per_sample(16)
-        } else {
-            AudioSettingsBuilder::default().disabled(true)
-        };
-
-        let encoder = VideoEncoder::new(
-            VideoSettingsBuilder::new(width, height)
-                // H.264 plays everywhere (WebView2, Discord, phones) without the HEVC extension.
-                .sub_type(VideoSettingsSubType::H264)
-                // Scaled on the GPU by Media Foundation when the capture exceeds H.264 limits.
-                .output_size(out_width, out_height)
-                .frame_rate(self.fps)
-                .bitrate(config::bitrate_for(out_width, out_height, self.fps, self.bitrate_scale)),
-            audio_settings,
-            ContainerSettingsBuilder::default(),
-            &self.video_path,
-        )?;
-
-        debug_log!("encoder ready {width}x{height} -> {out_width}x{out_height}, audio: {}", self.with_audio);
+        let spec =
+            EncoderSpec { width, height, fps: self.fps, bitrate_scale: self.bitrate_scale, with_audio: self.with_audio, full_range: self.full_range };
+        let (encoder, size) = build_encoder(&spec, &self.video_path)?;
         self.encoder = Some(encoder);
-        self.encoded_size = Some((out_width, out_height));
+        self.encoded_size = Some(size);
+        *self.counters.format.lock().unwrap() = Some(CaptureFormat::of(&spec, size));
         self.ready.store(true, Ordering::Relaxed);
         Ok(())
     }
@@ -194,19 +235,16 @@ impl Capture {
 
         let ts = frame.timestamp()?.Duration;
         let Some(encoder) = self.encoder.as_mut() else { return Ok(()) };
+        self.counters.delivered.fetch_add(1, Ordering::Relaxed);
 
         if self.gap_open {
             self.gap_open = false;
-            // Keep one frame interval so the last pre-pause frame still gets its display time.
-            let gap = ts - self.last_ts - TICKS_PER_SECOND / self.fps as i64;
-            if gap > 0 {
-                encoder.skip_time(gap);
-                debug_log!("collapsed pause gap of {}ms", gap / 10_000);
-            }
+            self.pacer.close_gap(ts);
         }
-
-        encoder.send_frame(frame)?;
-        self.last_ts = ts;
+        // Frames beyond the output rate just don't get a slot; that's what keeps motion even.
+        let Some(at) = self.pacer.place(ts) else { return Ok(()) };
+        encoder.send_frame_at(frame, at)?;
+        self.counters.encoded.fetch_add(1, Ordering::Relaxed);
 
         let first = *self.first_ts.get_or_insert(ts);
         let due = match self.thumbs_written {
@@ -217,7 +255,7 @@ impl Capture {
         if due {
             self.thumbs_written += 1;
             if let Err(error) = write_thumbnail(frame, &self.thumb_path) {
-                debug_log!("thumbnail failed: {error}");
+                crate::logs::warn(format!("thumbnail failed: {error}"));
             }
         }
         Ok(())
@@ -225,7 +263,7 @@ impl Capture {
 }
 
 /// Nearest-neighbour downscale then JPEG encode; a few ms at 640px, done at most twice per clip.
-fn write_thumbnail(frame: &mut Frame, path: &PathBuf) -> Result<(), BoxError> {
+pub fn write_thumbnail(frame: &mut Frame, path: &PathBuf) -> Result<(), BoxError> {
     let buffer = frame.buffer()?;
     let (width, height) = (buffer.width(), buffer.height());
     let mut scratch = Vec::new();
@@ -247,12 +285,27 @@ fn write_thumbnail(frame: &mut Frame, path: &PathBuf) -> Result<(), BoxError> {
     Ok(())
 }
 
-fn start_capture<T>(
+/// Starts Windows Graphics Capture on a window or display with any handler (recorder or replay buffer).
+pub fn start_capture<H, T>(item: T, cursor: bool, fps: u32, flags: H::Flags) -> Result<CaptureControl<H, BoxError>, String>
+where
+    H: GraphicsCaptureApiHandler<Error = BoxError> + Send + 'static,
+    H::Flags: Send,
+    T: TryInto<GraphicsCaptureItemType> + Send + 'static,
+{
+    start_capture_as(item, cursor, fps, flags, ColorFormat::Bgra8)
+}
+
+/// As above, in a chosen pixel format: screenshots ask for half-float so HDR frames arrive whole.
+pub fn start_capture_as<H, T>(
     item: T,
     cursor: bool,
-    flags: CaptureFlags,
-) -> Result<CaptureControl<Capture, BoxError>, String>
+    fps: u32,
+    flags: H::Flags,
+    format: ColorFormat,
+) -> Result<CaptureControl<H, BoxError>, String>
 where
+    H: GraphicsCaptureApiHandler<Error = BoxError> + Send + 'static,
+    H::Flags: Send,
     T: TryInto<GraphicsCaptureItemType> + Send + 'static,
 {
     let border = if GraphicsCaptureApi::is_border_settings_supported().unwrap_or(false) {
@@ -260,17 +313,42 @@ where
     } else {
         DrawBorderSettings::Default
     };
+    // Each of these is newer than Windows Graphics Capture itself; asking for one Windows doesn't
+    // have fails the whole capture ("not supported on this platform"), so only ask where it exists.
+    let cursor = if GraphicsCaptureApi::is_cursor_settings_supported().unwrap_or(false) {
+        if cursor { CursorCaptureSettings::WithCursor } else { CursorCaptureSettings::WithoutCursor }
+    } else {
+        CursorCaptureSettings::Default
+    };
+    // Windows 11 24H2+. Older Windows delivers at its own pace (up to the display's refresh), which
+    // the pacer turns into an even clip just the same.
+    let interval = if GraphicsCaptureApi::is_minimum_update_interval_supported().unwrap_or(false) {
+        MinimumUpdateIntervalSettings::Custom(pacing::capture_interval(fps))
+    } else {
+        MinimumUpdateIntervalSettings::Default
+    };
     let settings = Settings::new(
         item,
-        if cursor { CursorCaptureSettings::WithCursor } else { CursorCaptureSettings::WithoutCursor },
+        cursor,
         border,
         SecondaryWindowSettings::Default,
-        MinimumUpdateIntervalSettings::Custom(Duration::from_micros(1_000_000 / flags.fps as u64)),
+        interval,
         DirtyRegionSettings::Default,
-        ColorFormat::Bgra8,
+        format,
         flags,
     );
-    Capture::start_free_threaded(settings).map_err(|e| e.to_string())
+    H::start_free_threaded(settings).map_err(|e| e.to_string())
+}
+
+/// Which optional capture features this Windows has, for the support log.
+pub fn capture_support() -> String {
+    let yes = |supported: Result<bool, _>| if supported.unwrap_or(false) { "yes" } else { "no" };
+    format!(
+        "capture support: frame-rate interval {} · cursor toggle {} · border toggle {}",
+        yes(GraphicsCaptureApi::is_minimum_update_interval_supported()),
+        yes(GraphicsCaptureApi::is_cursor_settings_supported()),
+        yes(GraphicsCaptureApi::is_border_settings_supported()),
+    )
 }
 
 // ---------------------------------------------------------------------------
@@ -285,6 +363,7 @@ struct Session {
     started: Instant,
     paused_total: Duration,
     paused_since: Option<Instant>,
+    counters: Arc<FrameCounters>,
 }
 
 impl Session {
@@ -314,6 +393,19 @@ impl Recorder {
         self.session.lock().unwrap().as_ref().map(Session::status).unwrap_or_else(Status::idle)
     }
 
+    /// What's being recorded and whether it's a game, for Discord presence.
+    pub fn source(&self) -> Option<(String, bool)> {
+        let session = self.session.lock().unwrap();
+        session.as_ref().map(|s| (s.meta.source.clone(), s.meta.is_game))
+    }
+
+    /// Frame rates and format of the recording in progress, for the Advanced panel.
+    pub fn live_stats(&self) -> Option<LiveCapture> {
+        let session = self.session.lock().unwrap();
+        let session = session.as_ref()?;
+        Some(session.counters.sample(&session.meta.source))
+    }
+
     pub fn is_active(&self) -> bool {
         self.session.lock().unwrap().is_some()
     }
@@ -326,21 +418,12 @@ impl Recorder {
 
         let target = sources::resolve(&settings.target)?;
 
-        let mut inputs = Vec::new();
-        match (settings.system_audio, target.pid) {
-            (SystemAudio::App, Some(pid)) => inputs.push(Input::Process(pid)),
-            (SystemAudio::App, None) | (SystemAudio::All, _) => {
-                inputs.extend(audio::resolve_outputs(settings.audio_output.as_deref()))
-            }
-            (SystemAudio::Off, _) => {}
-        }
-        if settings.microphone {
-            inputs.push(Input::Microphone);
-        }
+        let inputs = audio_inputs(settings, target.pid);
 
         let meta = library::new_recording(app, &target.label, target.is_game)?;
         let paused = Arc::new(AtomicBool::new(false));
         let ready = Arc::new(AtomicBool::new(false));
+        let counters = Arc::new(FrameCounters::default());
         let flags = CaptureFlags {
             app: app.clone(),
             video_path: PathBuf::from(&meta.video_path),
@@ -348,13 +431,15 @@ impl Recorder {
             with_audio: !inputs.is_empty(),
             fps: settings.fps,
             bitrate_scale: settings.quality.bitrate_scale(),
+            full_range: settings.clip_full_range,
             paused: paused.clone(),
             ready: ready.clone(),
+            counters: counters.clone(),
         };
 
         let control = match target.item {
-            Item::Window(window) => start_capture(window, settings.show_cursor, flags),
-            Item::Display(monitor) => start_capture(monitor, settings.show_cursor, flags),
+            Item::Window(window) => start_capture::<Capture, _>(window, settings.show_cursor, settings.fps, flags),
+            Item::Display(monitor) => start_capture::<Capture, _>(monitor, settings.show_cursor, settings.fps, flags),
         }?;
 
         let audio = (!inputs.is_empty()).then(|| {
@@ -366,6 +451,7 @@ impl Recorder {
             AudioCapture::start(&inputs, paused.clone(), ready, settings.sound_effects, sink)
         });
         debug_log!("recording started: {} ({}) audio inputs: {inputs:?}", meta.id, target.label);
+        crate::logs::info(format!("recording started: {} ({} audio inputs)", meta.id, inputs.len()));
 
         let session = Session {
             control,
@@ -375,6 +461,7 @@ impl Recorder {
             started: Instant::now(),
             paused_total: Duration::ZERO,
             paused_since: None,
+            counters,
         };
         let status = session.status();
         *guard = Some(session);
@@ -442,6 +529,7 @@ impl Recorder {
         };
         drop(callback);
 
+        let delivered = session.counters.delivered.load(Ordering::Relaxed);
         let mut meta = session.meta;
         let mut error = error;
         match encoder {
@@ -451,9 +539,16 @@ impl Recorder {
                     error = Some(e.to_string());
                 }
                 meta.duration_ms = elapsed.as_millis() as u64;
+                if meta.duration_ms > 0 {
+                    meta.source_fps = Some((delivered as f64 * 1000.0 / meta.duration_ms as f64) as f32);
+                }
                 (meta.width, meta.height) = size.unwrap_or_default();
                 library::save(app, &meta)?;
-                debug_log!("recording saved: {} ({}ms)", meta.id, meta.duration_ms);
+                crate::logs::info(format!("recording saved: {} ({}ms, game at {:.0} fps)", meta.id, meta.duration_ms, meta.source_fps.unwrap_or(0.0)));
+                // Long recordings get their best moments found in the background.
+                if error.is_none() && meta.duration_ms >= crate::highlights::AUTO_MIN_MS {
+                    crate::highlights::scan_in_background(app, meta.id.clone());
+                }
             }
             // e.g. the window stayed minimised the whole time: nothing was written.
             None => error = Some(error.unwrap_or_else(|| format!("No frames were captured from {}", meta.source))),
@@ -468,7 +563,7 @@ impl Recorder {
         };
         sounds::play(app, Sound::End);
         emit(app, &status);
-        island::peek_result(app);
+        island::peek_result(app, None);
         Ok(status)
     }
 }
@@ -484,7 +579,7 @@ pub fn report_failure(app: &AppHandle, message: &str) {
     };
     sounds::play(app, Sound::End);
     emit(app, &status);
-    island::peek_result(app);
+    island::peek_result(app, None);
 }
 
 fn emit(app: &AppHandle, status: &Status) {

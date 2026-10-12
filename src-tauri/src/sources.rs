@@ -149,6 +149,8 @@ pub enum Item {
 /// A concrete thing to record, resolved from the user's [`CaptureTarget`].
 pub struct Resolved {
     pub item: Item,
+    /// Identifies the capture target, so the replay buffer can tell when Auto switched games.
+    pub key: String,
     pub label: String,
     pub is_game: bool,
     /// Process to take audio from when recording app audio only.
@@ -157,7 +159,7 @@ pub struct Resolved {
     pub anchor: (i32, i32),
 }
 
-fn exe_path(pid: u32) -> Option<String> {
+pub(crate) fn exe_path(pid: u32) -> Option<String> {
     unsafe {
         // Limited access works on anti-cheat protected games where PROCESS_VM_READ is denied.
         let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
@@ -278,6 +280,17 @@ fn detect_game(wins: Vec<WindowInfo>) -> Option<WindowInfo> {
 }
 
 /// What Auto mode would record if capture started now.
+/// A window that's open right now and running as administrator, which Windows won't let our keys
+/// through from. Games first: those are the ones somebody is pressing a screenshot key in.
+pub fn elevated_app() -> Option<String> {
+    let mut open: Vec<WindowInfo> = windows().into_iter().filter(|w| !w.minimized).collect();
+    open.sort_by_key(|w| !w.is_game);
+    open.into_iter()
+        .find(|w| crate::elevation::above_us(w.pid))
+        // The exe's name rather than the window title, which is what the logs use as well.
+        .map(|w| w.process.trim_end_matches(".exe").to_string())
+}
+
 pub fn detect() -> Option<Source> {
     detect_game(windows()).map(|w| w.source())
 }
@@ -285,6 +298,7 @@ pub fn detect() -> Option<Source> {
 fn from_window(info: WindowInfo) -> Resolved {
     let r = info.rect;
     Resolved {
+        key: format!("window:{:?}", info.window.as_raw_hwnd()),
         item: Item::Window(info.window),
         label: info.title,
         is_game: info.is_game,
@@ -300,6 +314,7 @@ fn from_display(monitor: Monitor, index: Option<usize>) -> Result<Resolved, Stri
         None => "Desktop".into(),
     };
     Ok(Resolved {
+        key: format!("display:{}", monitor.device_name().unwrap_or_default()),
         item: Item::Display(monitor),
         label,
         is_game: false,

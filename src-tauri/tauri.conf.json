@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "GetRekt",
-  "version": "0.1.0",
+  "version": "0.1.26",
   "identifier": "gg.getrekt.app",
   "build": {
     "beforeDevCommand": "npm run dev",
@@ -59,11 +59,13 @@
       }
     ],
     "security": {
-      "csp": "default-src 'self'; img-src 'self' asset: http://asset.localhost data: blob:; media-src 'self' asset: http://asset.localhost blob:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; connect-src 'self' ipc: http://ipc.localhost https:",
+      "csp": "default-src 'self'; img-src 'self' asset: http://asset.localhost data: blob: http: https:; media-src 'self' asset: http://asset.localhost blob: http: https:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; connect-src 'self' ipc: http://ipc.localhost http: https: ws: wss:",
       "assetProtocol": {
         "enable": true,
         "scope": [
-          "$VIDEO/GetRekt/**"
+          "$VIDEO/GetRekt/**",
+          "$PICTURE/GetRekt/**",
+          "$APPLOCALDATA/shots/**"
         ]
       }
     }
@@ -78,6 +80,25 @@
       "icons/128x128.png",
       "icons/128x128@2x.png",
       "icons/icon.ico"
-    ]
+    ],
+    "createUpdaterArtifacts": true,
+    "publisher": "GetRekt",
+    "shortDescription": "Game recorder with instant Reclips",
+    "windows": {
+      "nsis": {
+        "installMode": "currentUser"
+      }
+    }
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDFENzg0RDM4NTczNkNDQUIKUldTcnpEWlhPRTE0SFR4MEhOOGxGR21Fc3d4cExjeGhrNkZNbVFaTDc5MXBnK1RkWnNKb1FiSXIK",
+      "endpoints": [
+        "https://github.com/heyjeay/getrekt_public/releases/latest/download/latest.json"
+      ],
+      "windows": {
+        "installMode": "passive"
+      }
+    }
   }
 }

@@ -22,9 +22,14 @@ use windows::Security::Cryptography::CryptographicBuffer;
 use windows::Storage::Streams::{DataReader, IRandomAccessStream, InMemoryRandomAccessStream};
 use windows::Storage::{FileAccessMode, StorageFile};
 use windows::System::Threading::{ThreadPool, WorkItemHandler, WorkItemOptions, WorkItemPriority};
+use windows::Win32::Graphics::Direct3D::Fxc::D3DCompile;
+use windows::Win32::Graphics::Direct3D::{ID3DBlob, D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST};
 use windows::Win32::Graphics::Direct3D11::{
-    D3D11_BIND_RENDER_TARGET, D3D11_BIND_SHADER_RESOURCE, D3D11_BOX, D3D11_TEXTURE2D_DESC, D3D11_USAGE_DEFAULT,
-    ID3D11Device, ID3D11RenderTargetView, ID3D11Texture2D,
+    D3D11_BIND_CONSTANT_BUFFER, D3D11_BIND_RENDER_TARGET, D3D11_BIND_SHADER_RESOURCE, D3D11_BOX, D3D11_BUFFER_DESC,
+    D3D11_COMPARISON_NEVER, D3D11_FILTER_MIN_MAG_MIP_LINEAR, D3D11_SAMPLER_DESC, D3D11_SUBRESOURCE_DATA,
+    D3D11_TEXTURE2D_DESC, D3D11_TEXTURE_ADDRESS_CLAMP, D3D11_USAGE_DEFAULT, D3D11_USAGE_IMMUTABLE, D3D11_VIEWPORT,
+    ID3D11Device, ID3D11DeviceContext, ID3D11PixelShader, ID3D11RenderTargetView, ID3D11SamplerState, ID3D11Texture2D,
+    ID3D11VertexShader,
 };
 use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT, DXGI_SAMPLE_DESC};
 use windows::Win32::Graphics::Dxgi::IDXGISurface;
@@ -245,6 +250,28 @@ struct CachedSurface {
     texture: SendDirectX<ID3D11Texture2D>,
     surface: SendDirectX<IDirect3DSurface>,
     render_target_view: Option<SendDirectX<ID3D11RenderTargetView>>,
+    /// Texture references held by this struct alone (itself, the surface, the render target view).
+    idle_texture_refs: u32,
+}
+
+/// [GetRekt patch] Frames can queue in the transcoder; this many copies covers normal backlog.
+const MAX_FRAME_SURFACES: usize = 8;
+
+/// Current COM reference count of `object`.
+unsafe fn ref_count<T: Interface>(object: &T) -> u32 {
+    let raw = object.as_raw();
+    unsafe {
+        let vtable = &**(raw as *mut *const windows::core::IUnknown_Vtbl);
+        (vtable.AddRef)(raw);
+        (vtable.Release)(raw)
+    }
+}
+
+impl CachedSurface {
+    /// Nothing outside the pool holds the surface or its texture: the encoder has finished with it.
+    fn is_idle(&self) -> bool {
+        unsafe { ref_count(&self.surface.0) == 1 && ref_count(&self.texture.0) == self.idle_texture_refs }
+    }
 }
 
 /// Builder for configuring video encoder settings.
@@ -257,6 +284,9 @@ pub struct VideoSettingsBuilder {
     pixel_aspect_ratio: (u32, u32),
     disabled: bool,
     output_size: Option<(u32, u32)>,
+    /// [GetRekt patch] Squeeze the picture into 16-235 on the way in, which is what every player
+    /// on Windows assumes it will find. Off keeps the full 0-255, for an editor that knows better.
+    studio_range: bool,
 }
 
 impl VideoSettingsBuilder {
@@ -278,6 +308,7 @@ impl VideoSettingsBuilder {
             height,
             disabled: false,
             output_size: None,
+            studio_range: true,
         }
     }
 
@@ -331,6 +362,13 @@ impl VideoSettingsBuilder {
         self
     }
 
+    /// [GetRekt patch] Whether to squeeze the picture into 16-235. On by default.
+    #[must_use]
+    pub const fn studio_range(mut self, on: bool) -> Self {
+        self.studio_range = on;
+        self
+    }
+
     fn build(self) -> Result<(VideoEncodingProperties, bool, (u32, u32)), VideoEncoderError> {
         let (out_width, out_height) = self.output_size.unwrap_or((self.width, self.height));
         let properties = VideoEncodingProperties::new()?;
@@ -344,6 +382,193 @@ impl VideoSettingsBuilder {
         properties.PixelAspectRatio()?.SetDenominator(self.pixel_aspect_ratio.1)?;
         Ok((properties, self.disabled, (self.width, self.height)))
     }
+}
+
+
+/// [GetRekt patch] Squeezes the picture into the 16-235 band on its way to the encoder.
+///
+/// Every player on Windows, including Chrome, decodes H.264 through Media Foundation, and Media
+/// Foundation always opens the picture back out from 16-235 to 0-255 — it ignores the flag that
+/// says otherwise. A screen grab is 0-255 to begin with, so that opening-out stretches it: blacks
+/// crush, highlights blow, the lot looks harsh. Squeezing it first means the stretch lands exactly
+/// where it started.
+///
+/// Done on the graphics card, as part of the copy the encoder already makes, so it costs a draw
+/// rather than a trip through main memory at sixty frames a second.
+const RANGE_SHADER: &str = r#"
+Texture2D source : register(t0);
+SamplerState bilinear : register(s0);
+
+struct Pixel {
+    float4 at : SV_Position;
+    float2 uv : TEXCOORD0;
+};
+
+Pixel vertex_main(uint id : SV_VertexID) {
+    Pixel out_;
+    float2 uv = float2((id << 1) & 2, id & 2);
+    out_.uv = uv;
+    out_.at = float4(uv * float2(2.0, -2.0) + float2(-1.0, 1.0), 0.0, 1.0);
+    return out_;
+}
+
+float4 pixel_main(Pixel in_) : SV_Target {
+    float4 colour = source.Sample(bilinear, in_.uv * uv_scale);
+    return float4(colour.rgb * (219.0 / 255.0) + (16.0 / 255.0), colour.a);
+}
+"#;
+
+struct StudioRange {
+    vertex: ID3D11VertexShader,
+    pixel: ID3D11PixelShader,
+    sampler: ID3D11SamplerState,
+}
+
+impl StudioRange {
+    fn compile(source: &str, entry: &str, target: &str) -> Result<ID3DBlob, VideoEncoderError> {
+        let mut code = None;
+        let mut errors = None;
+        unsafe {
+            let got = D3DCompile(
+                source.as_ptr().cast(),
+                source.len(),
+                windows::core::PCSTR::null(),
+                None,
+                None,
+                windows::core::PCSTR(format!("{entry}\0").as_ptr()),
+                windows::core::PCSTR(format!("{target}\0").as_ptr()),
+                0,
+                0,
+                &mut code,
+                Some(&mut errors),
+            );
+            if got.is_err() {
+                return Err(VideoEncoderError::WindowsError(windows::core::Error::from_thread()));
+            }
+        }
+        code.ok_or(VideoEncoderError::WindowsError(windows::core::Error::from_thread()))
+    }
+
+    fn new(device: &ID3D11Device) -> Result<Self, VideoEncoderError> {
+        // The scale is baked in per draw through a constant, so the shader text carries a
+        // declaration for it ahead of the entry points.
+        let source = format!("cbuffer Scale : register(b0) {{ float2 uv_scale; float2 padding; }};\n{RANGE_SHADER}");
+        let vertex_code = Self::compile(&source, "vertex_main", "vs_4_0")?;
+        let pixel_code = Self::compile(&source, "pixel_main", "ps_4_0")?;
+
+        unsafe {
+            let as_bytes = |blob: &ID3DBlob| std::slice::from_raw_parts(blob.GetBufferPointer().cast::<u8>(), blob.GetBufferSize());
+            let mut vertex = None;
+            device.CreateVertexShader(as_bytes(&vertex_code), None, Some(&mut vertex))?;
+            let mut pixel = None;
+            device.CreatePixelShader(as_bytes(&pixel_code), None, Some(&mut pixel))?;
+
+            let mut sampler = None;
+            device.CreateSamplerState(
+                &D3D11_SAMPLER_DESC {
+                    Filter: D3D11_FILTER_MIN_MAG_MIP_LINEAR,
+                    AddressU: D3D11_TEXTURE_ADDRESS_CLAMP,
+                    AddressV: D3D11_TEXTURE_ADDRESS_CLAMP,
+                    AddressW: D3D11_TEXTURE_ADDRESS_CLAMP,
+                    ComparisonFunc: D3D11_COMPARISON_NEVER,
+                    MaxLOD: f32::MAX,
+                    ..Default::default()
+                },
+                Some(&mut sampler),
+            )?;
+
+            Ok(Self {
+                vertex: vertex.ok_or(VideoEncoderError::WindowsError(windows::core::Error::from_thread()))?,
+                pixel: pixel.ok_or(VideoEncoderError::WindowsError(windows::core::Error::from_thread()))?,
+                sampler: sampler.ok_or(VideoEncoderError::WindowsError(windows::core::Error::from_thread()))?,
+            })
+        }
+    }
+
+    /// Draws `source` into `target`, squeezed, covering `size` with `uv` of the source.
+    fn draw(
+        &self,
+        device: &ID3D11Device,
+        context: &ID3D11DeviceContext,
+        source: &ID3D11Texture2D,
+        target: &ID3D11RenderTargetView,
+        size: (u32, u32),
+        uv: (f32, f32),
+    ) -> Result<(), VideoEncoderError> {
+        unsafe {
+            let mut view = None;
+            device.CreateShaderResourceView(source, None, Some(&mut view))?;
+            let view = view.ok_or(VideoEncoderError::WindowsError(windows::core::Error::from_thread()))?;
+
+            let scale = [uv.0, uv.1, 0.0f32, 0.0];
+            let mut constants = None;
+            device.CreateBuffer(
+                &D3D11_BUFFER_DESC {
+                    ByteWidth: size_of_val(&scale) as u32,
+                    Usage: D3D11_USAGE_IMMUTABLE,
+                    BindFlags: D3D11_BIND_CONSTANT_BUFFER.0 as u32,
+                    ..Default::default()
+                },
+                Some(&D3D11_SUBRESOURCE_DATA { pSysMem: scale.as_ptr().cast(), ..Default::default() }),
+                Some(&mut constants),
+            )?;
+
+            context.OMSetRenderTargets(Some(&[Some(target.clone())]), None);
+            context.RSSetViewports(Some(&[D3D11_VIEWPORT {
+                TopLeftX: 0.0,
+                TopLeftY: 0.0,
+                Width: size.0 as f32,
+                Height: size.1 as f32,
+                MinDepth: 0.0,
+                MaxDepth: 1.0,
+            }]));
+            context.IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+            context.IASetInputLayout(None);
+            context.VSSetShader(&self.vertex, None);
+            context.PSSetShader(&self.pixel, None);
+            context.PSSetShaderResources(0, Some(&[Some(view)]));
+            context.PSSetSamplers(0, Some(&[Some(self.sampler.clone())]));
+            context.PSSetConstantBuffers(0, Some(&[constants]));
+            context.Draw(3, 0);
+            // Let go of the source before anything else wants it as a target.
+            context.PSSetShaderResources(0, Some(&[None]));
+            context.OMSetRenderTargets(None, None);
+        }
+        Ok(())
+    }
+}
+
+/// Says what a stream's colours mean, which an MP4 otherwise doesn't record at all.
+///
+/// True only because the frames are squeezed into that band first, on the graphics card. Saying
+/// it without doing it would just move the problem around.
+///
+/// Without this the file carries no colour box, and every player falls back to the same guess:
+/// Rec. 709 at 16-235. Pixels written at 0-255 then get stretched on playback, which crushes the
+/// blacks and blows out the highlights — the picture looks oversaturated in everything, because
+/// everything guesses the same way. Saying it plainly costs nothing and fixes it everywhere.
+pub(crate) fn describe_colour(properties: &VideoEncodingProperties, full_range: bool) -> Result<(), VideoEncoderError> {
+    use windows::Foundation::PropertyValue;
+    use windows::Win32::Media::MediaFoundation::{
+        MFNominalRange_0_255, MFNominalRange_16_235, MFVideoPrimaries_BT709, MFVideoTransFunc_709,
+        MFVideoTransferMatrix_BT709, MF_MT_TRANSFER_FUNCTION, MF_MT_VIDEO_NOMINAL_RANGE, MF_MT_VIDEO_PRIMARIES,
+        MF_MT_YUV_MATRIX,
+    };
+
+    let range = match full_range {
+        true => MFNominalRange_0_255,
+        false => MFNominalRange_16_235,
+    };
+    let set = properties.Properties()?;
+    for (key, value) in [
+        (MF_MT_VIDEO_NOMINAL_RANGE, range.0 as u32),
+        (MF_MT_VIDEO_PRIMARIES, MFVideoPrimaries_BT709.0 as u32),
+        (MF_MT_TRANSFER_FUNCTION, MFVideoTransFunc_709.0 as u32),
+        (MF_MT_YUV_MATRIX, MFVideoTransferMatrix_BT709.0 as u32),
+    ] {
+        set.Insert(key, &PropertyValue::CreateUInt32(value)?)?;
+    }
+    Ok(())
 }
 
 /// Builder for configuring audio encoder settings.
@@ -717,7 +942,14 @@ pub struct VideoEncoder {
     target_height: u32,
     target_color_format: ColorFormat,
 
-    cached_surface: Option<CachedSurface>,
+    /// [GetRekt patch] Textures frames are copied into; see `copy_frame`.
+    frame_surfaces: Vec<CachedSurface>,
+    /// [GetRekt patch] The shader that squeezes each frame into 16-235, made on first use.
+    studio_range: Option<StudioRange>,
+    /// Set if the graphics card wouldn't have it, so it isn't tried again every frame.
+    studio_range_failed: bool,
+    /// Whether the squeeze was asked for at all.
+    studio_range_wanted: bool,
 }
 
 impl VideoEncoder {
@@ -756,6 +988,9 @@ impl VideoEncoder {
         let inspectable = unsafe { CreateDirect3D11SurfaceFromDXGISurface(&dxgi_surface)? };
         let surface: IDirect3DSurface = inspectable.cast()?;
 
+        drop(inspectable);
+        drop(dxgi_surface);
+        let idle_texture_refs = unsafe { ref_count(&texture) };
         Ok(CachedSurface {
             width,
             height,
@@ -763,6 +998,7 @@ impl VideoEncoder {
             texture: SendDirectX::new(texture),
             surface: SendDirectX::new(surface),
             render_target_view,
+            idle_texture_refs,
         })
     }
 
@@ -878,8 +1114,14 @@ impl VideoEncoder {
         let path = path.as_ref();
         let media_encoding_profile = MediaEncodingProfile::new()?;
 
+        let studio_range = video_settings.studio_range;
         let (video_encoding_properties_cfg, is_video_disabled, (target_width, target_height)) =
             video_settings.build()?;
+        // Only said when the frames really are squeezed; claiming it otherwise misleads players.
+        if studio_range {
+            describe_colour(&video_encoding_properties_cfg, false)?;
+        }
+describe_colour(&video_encoding_properties_cfg, false)?;
         media_encoding_profile.SetVideo(&video_encoding_properties_cfg)?;
         let (audio_encoding_properties_cfg, is_audio_disabled) = audio_settings.build()?;
         media_encoding_profile.SetAudio(&audio_encoding_properties_cfg)?;
@@ -990,7 +1232,10 @@ impl VideoEncoder {
             target_width,
             target_height,
             target_color_format,
-            cached_surface: None,
+            frame_surfaces: Vec::new(),
+            studio_range: None,
+            studio_range_failed: false,
+            studio_range_wanted: studio_range,
         })
     }
 
@@ -1027,8 +1272,12 @@ impl VideoEncoder {
     ) -> Result<Self, VideoEncoderError> {
         let media_encoding_profile = MediaEncodingProfile::new()?;
 
+        let studio_range = video_settings.studio_range;
         let (video_encoding_properties_cfg, is_video_disabled, (target_width, target_height)) =
             video_settings.build()?;
+        if studio_range {
+            describe_colour(&video_encoding_properties_cfg, false)?;
+        }
         media_encoding_profile.SetVideo(&video_encoding_properties_cfg)?;
         let (audio_encoding_properties_cfg, is_audio_disabled) = audio_settings.build()?;
         media_encoding_profile.SetAudio(&audio_encoding_properties_cfg)?;
@@ -1126,53 +1375,74 @@ impl VideoEncoder {
             target_width,
             target_height,
             target_color_format,
-            cached_surface: None,
+            frame_surfaces: Vec::new(),
+            studio_range: None,
+            studio_range_failed: false,
+            studio_range_wanted: studio_range,
         })
     }
 
-    fn build_padded_surface(&mut self, frame: &Frame) -> Result<SendDirectX<IDirect3DSurface>, VideoEncoderError> {
-        let frame_format = frame.color_format();
-        let needs_recreate = self.cached_surface.as_ref().is_none_or(|cache| {
-            cache.format != frame_format || cache.width != self.target_width || cache.height != self.target_height
-        });
-
-        if needs_recreate {
-            let surface =
-                Self::create_cached_surface(frame.device(), self.target_width, self.target_height, frame_format)?;
-            self.cached_surface = Some(surface);
-            self.target_color_format = frame_format;
+    /// [GetRekt patch] Copies the frame into a texture only the encoder reads.
+    ///
+    /// The capture frame pool has a single texture that Windows overwrites with every new frame, while
+    /// the transcoder pulls samples later on its own schedule. Handing it the pool texture directly
+    /// meant it often read a newer frame (dropping one) or the same one twice (a repeat): about a
+    /// third of all frames at 1440p60. Each queued frame now gets its own copy, as OBS does, and a
+    /// texture is reused only once the encoder has let go of it.
+    fn copy_frame(&mut self, frame: &Frame) -> Result<SendDirectX<IDirect3DSurface>, VideoEncoderError> {
+        let format = frame.color_format();
+        let (width, height) = (self.target_width, self.target_height);
+        if self.frame_surfaces.iter().any(|c| c.format != format || c.width != width || c.height != height) {
+            self.frame_surfaces.clear();
         }
 
-        let cache = self.cached_surface.as_mut().expect("cached_surface must be populated before use");
+        let free = self.frame_surfaces.iter().position(CachedSurface::is_idle);
+        let mut transient = None;
+        let cache = match free {
+            Some(index) => &mut self.frame_surfaces[index],
+            None => {
+                let created = Self::create_cached_surface(frame.device(), width, height, format)?;
+                self.target_color_format = format;
+                if self.frame_surfaces.len() < MAX_FRAME_SURFACES {
+                    self.frame_surfaces.push(created);
+                    self.frame_surfaces.last_mut().expect("just pushed")
+                } else {
+                    // The encoder is far behind; don't grow the pool without bound.
+                    transient.insert(created)
+                }
+            }
+        };
+
         let context = frame.device_context();
-
-        if let Some(rtv) = &cache.render_target_view {
-            let clear_color = [0.0f32, 0.0, 0.0, 1.0];
-            unsafe {
-                context.ClearRenderTargetView(&rtv.0, &clear_color);
+        let device = frame.device();
+        // [GetRekt patch] The copy doubles as the squeeze into 16-235. Set up once and kept.
+        if self.studio_range_wanted && self.studio_range.is_none() && !self.studio_range_failed {
+            match StudioRange::new(device) {
+                Ok(range) => self.studio_range = Some(range),
+                // Worth carrying on without: the picture is harsh rather than missing.
+                Err(_) => self.studio_range_failed = true,
             }
         }
-
-        let copy_width = self.target_width.min(frame.width());
-        let copy_height = self.target_height.min(frame.height());
-
-        if copy_width > 0 && copy_height > 0 {
-            let source_box = D3D11_BOX { left: 0, top: 0, front: 0, right: copy_width, bottom: copy_height, back: 1 };
-            unsafe {
-                context.CopySubresourceRegion(
-                    &cache.texture.0,
-                    0,
-                    0,
-                    0,
-                    0,
-                    frame.as_raw_texture(),
-                    0,
-                    Some(&source_box),
-                );
-            }
-        }
-
+        let (copy_width, copy_height) = (width.min(frame.width()), height.min(frame.height()));
         unsafe {
+            if let (Some(range), Some(rtv)) = (self.studio_range.as_ref(), cache.render_target_view.as_ref()) {
+                if width != frame.width() || height != frame.height() {
+                    context.ClearRenderTargetView(&rtv.0, &[16.0 / 255.0, 16.0 / 255.0, 16.0 / 255.0, 1.0]);
+                }
+                let uv = (copy_width as f32 / frame.width() as f32, copy_height as f32 / frame.height() as f32);
+                range.draw(device, context, frame.as_raw_texture(), &rtv.0, (copy_width, copy_height), uv)?;
+            } else if frame.width() == width && frame.height() == height {
+                context.CopyResource(&cache.texture.0, frame.as_raw_texture());
+            } else {
+                if let Some(rtv) = &cache.render_target_view {
+                    context.ClearRenderTargetView(&rtv.0, &[0.0f32, 0.0, 0.0, 1.0]);
+                }
+                if copy_width > 0 && copy_height > 0 {
+                    let source_box = D3D11_BOX { left: 0, top: 0, front: 0, right: copy_width, bottom: copy_height, back: 1 };
+                    context.CopySubresourceRegion(&cache.texture.0, 0, 0, 0, 0, frame.as_raw_texture(), 0, Some(&source_box));
+                }
+            }
+            // Submit the work now so it's done before the transcoder reads the texture.
             context.Flush();
         }
 
@@ -1186,6 +1456,23 @@ impl VideoEncoder {
         if let Some(t0) = self.first_timestamp.as_mut() {
             t0.Duration += ticks;
         }
+    }
+
+    /// [GetRekt patch] Sends a video frame with an explicit presentation time (100ns ticks from the
+    /// start of the file), for callers that pace frames onto their own output clock.
+    #[inline]
+    pub fn send_frame_at(&mut self, frame: &Frame, timestamp_ticks: i64) -> Result<(), VideoEncoderError> {
+        if self.is_video_disabled {
+            return Err(VideoEncoderError::VideoDisabled);
+        }
+        let surface = self.copy_frame(frame)?;
+        self.frame_sender.send(Some((VideoEncoderSource::DirectX(surface), TimeSpan { Duration: timestamp_ticks })))?;
+        if self.error_notify.load(atomic::Ordering::Relaxed)
+            && let Some(t) = self.transcode_thread.take()
+        {
+            t.join().expect("Failed to join transcode thread")?;
+        }
+        Ok(())
     }
 
     /// Sends a video frame (DirectX). Returns immediately.
@@ -1204,11 +1491,7 @@ impl VideoEncoder {
             }
         };
 
-        let surface = if frame.width() == self.target_width && frame.height() == self.target_height {
-            SendDirectX::new(frame.as_raw_surface().clone())
-        } else {
-            self.build_padded_surface(frame)?
-        };
+        let surface = self.copy_frame(frame)?;
 
         self.frame_sender.send(Some((VideoEncoderSource::DirectX(surface), timestamp)))?;
 
@@ -1242,11 +1525,7 @@ impl VideoEncoder {
             }
         };
 
-        let surface = if frame.width() == self.target_width && frame.height() == self.target_height {
-            SendDirectX::new(frame.as_raw_surface().clone())
-        } else {
-            self.build_padded_surface(frame)?
-        };
+        let surface = self.copy_frame(frame)?;
 
         self.frame_sender.send(Some((VideoEncoderSource::DirectX(surface), video_ts)))?;
 

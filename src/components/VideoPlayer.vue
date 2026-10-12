@@ -3,7 +3,10 @@ import { computed, onMounted, onUnmounted, ref } from 'vue'
 import AppIcon from './icons/AppIcon.vue'
 import { formatClock } from '@/composables/useRecorder'
 
-const props = defineProps<{ src: string; poster?: string; posted?: boolean }>()
+const props = withDefaults(defineProps<{ src: string; poster?: string; posted?: boolean; canPost?: boolean }>(), {
+  poster: undefined,
+  canPost: true,
+})
 const emit = defineEmits<{ share: []; time: [ms: number]; duration: [ms: number] }>()
 
 const video = ref<HTMLVideoElement>()
@@ -297,6 +300,7 @@ defineExpose({ toggle })
             </div>
 
             <button
+              v-if="props.canPost"
               type="button"
               class="flex h-8 items-center gap-1.5 rounded-xl px-2.5 text-[11px] font-black tracking-wider uppercase transition-all active:scale-95"
               :class="props.posted ? 'bg-go/15 text-go' : 'gr-fill-soft gr-shine'"

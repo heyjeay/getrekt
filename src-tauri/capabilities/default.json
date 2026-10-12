@@ -5,7 +5,8 @@
   "windows": [
     "main",
     "splash",
-    "island"
+    "island",
+    "shot-select"
   ],
   "permissions": [
     "core:default",
@@ -14,6 +15,11 @@
     "core:window:allow-close",
     "core:window:allow-start-dragging",
     "core:window:allow-is-maximized",
-    "dialog:allow-open"
+    "dialog:allow-open",
+    "core:window:allow-show",
+    "core:window:allow-hide",
+    "core:window:allow-set-focus",
+    "core:window:allow-set-fullscreen",
+    "core:window:allow-is-fullscreen"
   ]
 }
