@@ -64,6 +64,14 @@ pub struct Hotkeys {
     /// Screenshot of the whole screen the mouse is on.
     #[serde(default = "default_shot_screen")]
     pub shot_screen: String,
+    /// Turns recording off and on entirely — the master switch, for when you'd rather GetRekt
+    /// wasn't watching at all.
+    #[serde(default = "default_recording_switch")]
+    pub recording_switch: String,
+}
+
+fn default_recording_switch() -> String {
+    "F10".into()
 }
 
 fn default_shot() -> String {
@@ -87,6 +95,7 @@ impl Default for Hotkeys {
             shot: default_shot(),
             shot_region: default_shot_region(),
             shot_screen: default_shot_screen(),
+            recording_switch: default_recording_switch(),
         }
     }
 }
@@ -177,6 +186,11 @@ pub struct AppSettings {
     pub output_dir: Option<String>,
     // Behaviour
     pub hotkeys: Hotkeys,
+    /// Whether GetRekt may record at all. Off stops both recording and the Reclip buffer, so
+    /// nothing is being captured in the background either — a switch that left the buffer running
+    /// would not be off in any sense that matters.
+    #[serde(default = "yes")]
+    pub recording_enabled: bool,
     pub minimize_on_record: bool,
     pub show_island: bool,
     /// Scrolling in the viewer goes the other way: down for the one before rather than the next.
@@ -302,6 +316,7 @@ impl Default for AppSettings {
             show_cursor: true,
             output_dir: None,
             hotkeys: Hotkeys::default(),
+            recording_enabled: true,
             minimize_on_record: true,
             show_island: true,
             invert_scroll: false,
@@ -460,5 +475,28 @@ impl SettingsStore {
         // (turning sharing on, a voice setup) is undone by the next unrelated setting they save.
         let _ = app.emit(CHANGED_EVENT, &settings);
         Ok(settings)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn recording_is_allowed_until_somebody_turns_it_off() {
+        // A recorder that arrives switched off is a bug report, and a settings file written
+        // before the switch existed has to read as on rather than as missing.
+        assert!(AppSettings::default().recording_enabled, "the default has to be on");
+
+        let old: AppSettings = serde_json::from_str("{}").expect("an empty file is still settings");
+        assert!(old.recording_enabled, "a file from before the switch should read as on");
+
+        let off: AppSettings = serde_json::from_str(r#"{"recordingEnabled":false}"#).expect("should read");
+        assert!(!off.recording_enabled, "and an explicit off has to stick");
+    }
+
+    #[test]
+    fn the_switch_has_a_key_by_default() {
+        assert_eq!(Hotkeys::default().recording_switch, "F10");
     }
 }

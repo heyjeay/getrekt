@@ -635,7 +635,9 @@ impl ReplayService {
         }
         let settings = app.state::<SettingsStore>().get(app);
 
-        if !settings.replay_enabled {
+        // The master switch stops the buffer too: one that kept capturing thirty seconds of the
+        // screen in the background would not be off in the way anybody means it.
+        if !settings.replay_enabled || !settings.recording_enabled {
             // Taken out first: stopping can take a while, and nothing else may wait on this lock meanwhile.
             let old = self.running.lock().unwrap().take();
             if let Some(running) = old {
@@ -751,7 +753,9 @@ impl ReplayService {
         let settings = app.state::<SettingsStore>().get(app);
         let (buffer, callback, source, is_game) = {
             let running = self.running.lock().unwrap();
-            let r = running.as_ref().ok_or(if settings.replay_enabled {
+            let r = running.as_ref().ok_or(if !settings.recording_enabled {
+                "Recording is switched off"
+            } else if settings.replay_enabled {
                 "Reclip is still starting"
             } else {
                 "Reclip is off. Turn it on in Settings."

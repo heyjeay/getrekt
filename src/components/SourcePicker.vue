@@ -6,6 +6,7 @@ import { useSettings, type SystemAudio } from '@/composables/useSettings'
 import { useRecorder } from '@/composables/useRecorder'
 import { useNotch } from '@/composables/useNotch'
 import { useVoice } from '@/composables/useVoice'
+import { useRecordingSwitch } from '@/composables/useRecordingSwitch'
 import ReclipIcon from './icons/ReclipIcon.vue'
 
 const capture = useCapture()
@@ -24,6 +25,7 @@ const audioModes: { value: SystemAudio; label: string }[] = [
 ]
 
 const voice = useVoice()
+const { allowed, setAllowed, keyLabel, watch: watchSwitch } = useRecordingSwitch()
 
 function toggle() {
   open.value = !open.value
@@ -53,6 +55,8 @@ function onKey(event: KeyboardEvent) {
 onMounted(() => {
   // Detect once so the button can say "Fortnite" instead of "Auto detect" right away.
   capture.scan()
+  // The header is always mounted, so this is where the switch's notch message gets its listener.
+  watchSwitch()
   voice.load()
   document.addEventListener('pointerdown', onPointerDown)
   document.addEventListener('keydown', onKey)
@@ -111,6 +115,30 @@ const icon = (s: Source): IconName => (s.kind === 'display' ? 'monitor' : s.isGa
         </div>
 
         <div class="min-h-0 flex-1 overflow-y-auto px-2 pb-2">
+          <!-- Above the sources, because it decides whether any of them matter. -->
+          <label
+            class="mb-1.5 flex cursor-pointer items-center gap-3 rounded-xl px-3 py-2.5 text-sm transition"
+            :class="allowed ? 'hover:bg-white/5' : 'bg-amber-500/10'"
+            :title="`Stops recording and the Reclip buffer. ${keyLabel} does this from anywhere.`"
+          >
+            <AppIcon :name="allowed ? 'record' : 'stop'" :size="16" :class="allowed ? 'text-white/60' : 'text-amber-300'" />
+            <span class="min-w-0 flex-1">
+              <span class="block" :class="allowed ? '' : 'font-bold text-amber-200'">
+                {{ allowed ? 'Recording allowed' : 'Recording is off' }}
+              </span>
+              <span class="block truncate text-xs" :class="allowed ? 'text-white/50' : 'text-amber-200/70'">
+                {{ allowed ? `Off also stops the Reclip buffer · ${keyLabel}` : `Nothing is being captured · ${keyLabel}` }}
+              </span>
+            </span>
+            <input
+              type="checkbox"
+              class="peer sr-only"
+              :checked="allowed"
+              @change="setAllowed(($event.target as HTMLInputElement).checked)"
+            />
+            <span class="switch" />
+          </label>
+
           <button
             type="button"
             class="option"

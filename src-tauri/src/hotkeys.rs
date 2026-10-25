@@ -14,6 +14,8 @@ pub enum Action {
     ShotRegion,
     /// Screenshot of the whole screen.
     ShotScreen,
+    /// Turn recording off, or back on.
+    ToggleRecordingAllowed,
 }
 
 fn parse(label: &str, value: &str) -> Result<Shortcut, String> {
@@ -29,6 +31,7 @@ fn parsed(hotkeys: &Hotkeys) -> Result<Vec<(Action, &'static str, Shortcut)>, St
         (Action::Shot, "Screenshot", &hotkeys.shot),
         (Action::ShotRegion, "Screenshot area", &hotkeys.shot_region),
         (Action::ShotScreen, "Screenshot screen", &hotkeys.shot_screen),
+        (Action::ToggleRecordingAllowed, "Recording switch", &hotkeys.recording_switch),
     ];
     let mut keys = Vec::new();
     for (action, label, value) in wanted {
@@ -67,6 +70,7 @@ pub fn apply(app: &AppHandle, hotkeys: &Hotkeys) -> Result<(), String> {
         hotkeys.shot_region,
         hotkeys.shot_screen
     );
+    debug_log!("recording switch {}", hotkeys.recording_switch);
     Ok(())
 }
 
@@ -103,13 +107,17 @@ mod tests {
     #[test]
     fn print_screen_is_left_to_the_key_hook() {
         let keys = parsed(&Hotkeys::default()).expect("the defaults are fine");
-        assert_eq!(keys.len(), 3, "only Reclip, Record and Pause are registered the usual way");
+        assert_eq!(keys.len(), 4, "Reclip, Record, Pause and the recording switch; the rest are Print Screen");
     }
 
     #[test]
     fn a_blank_key_is_switched_off_rather_than_wrong() {
         let off = Hotkeys { shot: String::new(), shot_region: String::new(), shot_screen: String::new(), ..Default::default() };
         let keys = parsed(&off).expect("blank keys are fine");
-        assert_eq!(keys.len(), 3, "only the three recording keys are registered");
+        assert_eq!(keys.len(), 4, "Reclip, Record, Pause and the recording switch");
+
+        // And the switch itself can be turned off like any other key.
+        let no_switch = Hotkeys { recording_switch: String::new(), ..off };
+        assert_eq!(parsed(&no_switch).expect("still fine").len(), 3);
     }
 }

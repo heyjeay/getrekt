@@ -411,6 +411,11 @@ impl Recorder {
     }
 
     pub fn start(&self, app: &AppHandle, settings: &AppSettings) -> Result<Status, String> {
+        // The master switch. Checked here rather than at each caller so a hotkey, the button, the
+        // tray and anything added later all obey it without having to remember to.
+        if !settings.recording_enabled {
+            return Err("Recording is switched off".into());
+        }
         let mut guard = self.session.lock().unwrap();
         if guard.is_some() {
             return Err("Already recording".into());

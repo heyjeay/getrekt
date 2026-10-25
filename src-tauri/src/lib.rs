@@ -146,6 +146,12 @@ async fn describe_screenshot(app: AppHandle, path: String, title: String, captio
     screenshot::set_words(&app, &path, &title, &caption)
 }
 
+/// The master switch, from the window. `on` of nothing flips it.
+#[tauri::command]
+async fn set_recording_allowed_command(app: AppHandle, on: Option<bool>) {
+    set_recording_allowed(&app, on);
+}
+
 /// Stars a screenshot, or takes the star off.
 #[tauri::command]
 async fn star_screenshot(app: AppHandle, path: String, on: bool) -> Result<(), String> {
@@ -997,6 +1003,52 @@ fn in_background(app: &AppHandle, job: fn(&AppHandle, &Recorder) -> Result<Statu
     });
 }
 
+/// What the window and the island are told when the switch moves, so both can say so. Carries
+/// the new state, because a message that only says "it changed" makes the reader go and look.
+pub const SWITCH_EVENT: &str = "recording://switch";
+
+/// Turns recording off, or back on. `want` of `None` flips it.
+///
+/// Switching off stops whatever is running first and the buffer with it, then saves. The other
+/// order would leave a recording going for as long as the save took, which is exactly the moment
+/// somebody reaching for this key does not want recorded.
+fn set_recording_allowed(app: &AppHandle, want: Option<bool>) {
+    let store = app.state::<SettingsStore>();
+    let mut settings = store.get(app);
+    let on = want.unwrap_or(!settings.recording_enabled);
+    if on == settings.recording_enabled {
+        return;
+    }
+
+    if !on {
+        let app = app.clone();
+        // Stopping can block on the encoder flushing, so it happens off the hotkey's thread.
+        tauri::async_runtime::spawn_blocking(move || {
+            let recorder = app.state::<Recorder>();
+            if recorder.is_active() {
+                if let Err(e) = recorder.stop(&app) {
+                    logs::warn(format!("couldn't stop the recording while switching off: {e}"));
+                }
+            }
+        });
+    }
+
+    settings.recording_enabled = on;
+    if let Err(e) = store.set(app, settings) {
+        logs::warn(format!("couldn't save the recording switch: {e}"));
+        return;
+    }
+    logs::info(format!("recording switched {}", if on { "on" } else { "off" }));
+
+    // The buffer follows the switch: off means nothing is being captured in the background either.
+    // The buffer's watcher re-reads settings when poked, so it stops or starts itself.
+    app.state::<ReplayService>().poke();
+
+    let _ = app.emit(SWITCH_EVENT, on);
+    // The window is usually behind a game when this key is pressed, so the island says it too.
+    island::peek_result(app, None);
+}
+
 fn toggle_recording(app: &AppHandle) {
     in_background(app, |app, rec| {
         if rec.is_active() {
@@ -1086,6 +1138,7 @@ pub fn run() {
                     std::thread::spawn(move || autopost::reclip(&app, autopost::Trigger::Hotkey));
                 }
                 Some(hotkeys::Action::ToggleRecording) => toggle_recording(app),
+                Some(hotkeys::Action::ToggleRecordingAllowed) => set_recording_allowed(app, None),
                 Some(hotkeys::Action::TogglePause) => toggle_pause(app),
                 Some(kind @ (hotkeys::Action::Shot | hotkeys::Action::ShotRegion | hotkeys::Action::ShotScreen)) => {
                     let app = app.clone();
@@ -1260,6 +1313,7 @@ pub fn run() {
             restart_as_admin,
             star_screenshot,
             post_screenshot,
+            set_recording_allowed_command,
             describe_screenshot,
             friend_chime,
             reveal_recording,

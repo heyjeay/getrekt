@@ -22,6 +22,8 @@ export interface Hotkeys {
   shotRegion: string
   /** Screenshot of the whole screen the mouse is on. */
   shotScreen: string
+  /** Turns recording off and on entirely. Empty means the key is off. */
+  recordingSwitch: string
 }
 
 export interface Friend {
@@ -53,6 +55,8 @@ export interface AppSettings {
   showCursor: boolean
   outputDir: string | null
   hotkeys: Hotkeys
+  /** Whether GetRekt may record at all. Off stops the Reclip buffer too. */
+  recordingEnabled: boolean
   minimizeOnRecord: boolean
   showIsland: boolean
   /** Scrolling in the viewer goes the other way. */
@@ -116,6 +120,7 @@ export const defaultHotkeys: Hotkeys = {
   shot: 'PrintScreen',
   shotRegion: 'Shift+PrintScreen',
   shotScreen: 'Ctrl+PrintScreen',
+  recordingSwitch: 'F10',
 }
 
 // Mirrors AppSettings::default in Rust so the first paint is right before the load resolves.
@@ -130,6 +135,7 @@ const settings = ref<AppSettings>({
   showCursor: true,
   outputDir: null,
   hotkeys: { ...defaultHotkeys },
+  recordingEnabled: true,
   minimizeOnRecord: true,
   showIsland: true,
   invertScroll: false,

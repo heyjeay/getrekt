@@ -40,6 +40,28 @@ const shotCopy = computed(() => {
   }
 })
 
+/**
+ * The master switch moving. Worth showing here above all: it is pressed mid-game with the window
+ * behind something, so the island is the only place anybody would see that it worked.
+ */
+const switched = ref<boolean | null>(null)
+let clearSwitch: number | undefined
+
+const switchCopy = computed(() => {
+  if (switched.value === null) return null
+  return switched.value
+    ? { top: 'Recording back on', bottom: 'Hotkeys and Reclip are working again', color: '#3ddc84' }
+    : { top: 'Recording off', bottom: 'Nothing is being captured', color: '#f6a93d' }
+})
+
+function flashSwitch(on: boolean) {
+  clearTimeout(clearSwitch)
+  const first = switched.value === null
+  switched.value = on
+  play(first && motion.value === 'rise' ? 'drop' : 'bump')
+  clearSwitch = window.setTimeout(() => (switched.value = null), 4000)
+}
+
 /** Shows one for a moment, then lets the island go back to whatever it was saying. */
 function flashShot(taken: ShotTaken | null, problem = '') {
   clearTimeout(clearShot)
@@ -149,6 +171,7 @@ onMounted(async () => {
     }
   })
   offShot = await Promise.all([
+    listen<boolean>('recording://switch', (event) => flashSwitch(event.payload)),
     listen<ShotTaken>('shot://saved', (event) => flashShot(event.payload)),
     listen<string>('shot://failed', (event) => flashShot(null, event.payload || 'Something went wrong')),
   ])
@@ -199,7 +222,7 @@ onUnmounted(() => {
   <div class="grid h-screen place-items-start justify-center pt-3">
     <!-- Finish effects wait for the drop to land; after a bump they can start almost at once. -->
     <div
-      v-if="phase || postCopy || shotCopy"
+      v-if="phase || postCopy || shotCopy || switchCopy"
       :key="run"
       class="island"
       :class="`island--${motion}`"
@@ -243,6 +266,26 @@ onUnmounted(() => {
           </span>
         </div>
       </div>
+      <!-- The master switch moving, said plainly because it changes what everything else does. -->
+      <div
+        v-else-if="switchCopy"
+        class="flex h-[58px] w-[262px] items-center gap-3 rounded-full bg-black pr-[18px] pl-[10px] text-left shadow-[0_8px_20px_rgba(0,0,0,0.38)]"
+      >
+        <span class="grid size-[38px] shrink-0 place-items-center rounded-xl bg-white/10">
+          <svg viewBox="0 0 24 24" class="size-4" fill="none" :stroke="switchCopy.color" stroke-width="2.4" stroke-linecap="round">
+            <circle v-if="switched" cx="12" cy="12" r="8" />
+            <rect v-else x="6" y="6" width="12" height="12" rx="1.5" />
+          </svg>
+        </span>
+        <span class="min-w-0 flex-1">
+          <span class="flex items-center gap-1.5 truncate text-[13px] leading-[18px] font-medium" :style="{ color: switchCopy.color }">
+            <span class="size-2 shrink-0 rounded-full" :style="{ background: switchCopy.color }" />
+            {{ switchCopy.top }}
+          </span>
+          <span class="block truncate text-[13px] leading-[18px] text-white">{{ switchCopy.bottom }}</span>
+        </span>
+      </div>
+
       <!-- A screenshot: the picture it took, what size, and whether it's on the clipboard. -->
       <component
         :is="shot ? 'button' : 'div'"

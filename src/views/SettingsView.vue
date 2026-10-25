@@ -578,6 +578,21 @@ onUnmounted(() => window.removeEventListener('keydown', onKey))
             <HotkeyInput label="Pause or resume" :model-value="settings.hotkeys.pause" @update:model-value="setHotkey('pause', $event)" />
           </div>
 
+          <div class="row">
+            <div class="row-text">
+              <p class="row-title">Turn recording off / on</p>
+              <p class="row-hint">
+                The master switch. Off stops a recording in progress and the Reclip buffer with it, so nothing is being
+                captured in the background either. Screenshots still work.
+              </p>
+            </div>
+            <HotkeyInput
+              label="Turn recording off or on"
+              :model-value="settings.hotkeys.recordingSwitch"
+              @update:model-value="setHotkey('recordingSwitch', $event)"
+            />
+          </div>
+
           <p v-if="hotkeyError" role="alert" class="mt-3 rounded-xl bg-rose-500/10 px-4 py-2.5 text-sm text-rose-300">{{ hotkeyError }}</p>
         </section>
 
