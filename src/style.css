@@ -227,12 +227,16 @@
  * overflow on the button itself would cut off the icons, badges and sliding label it is meant to
  * overflow.
  */
-.gr-fill-soft,
-.gr-fill-muted {
-  position: relative;
-}
-
+/*
+ * The containing block comes with the water, not with the fill classes. Those are added and
+ * removed on the same element as a tab goes in and out of being the chosen one, and a canvas is
+ * `inset: 0` against whichever ancestor is positioned: lose the fill class mid-ripple and the
+ * canvas re-anchors to something page-sized and paints a wave across the background. Hanging it
+ * on the class the water itself carries also leaves the other hundred-odd buttons unpositioned,
+ * which is where they started.
+ */
 .gr-rippling {
+  position: relative;
   isolation: isolate;
 }
 

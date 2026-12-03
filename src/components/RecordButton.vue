@@ -1,11 +1,12 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, onUnmounted, ref, watchPostEffect } from 'vue'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import AppIcon from './icons/AppIcon.vue'
 import { useRecorder } from '@/composables/useRecorder'
 import { keycaps, useSettings } from '@/composables/useSettings'
 import { useSlowPulse } from '@/composables/useSlowPulse'
 import { useRecordingSwitch } from '@/composables/useRecordingSwitch'
+import { keepRippling } from '@/ripple'
 
 const { status, clock, isActive, busy, start, stop } = useRecorder()
 const { settings } = useSettings()
@@ -19,6 +20,15 @@ const hotkey = computed(() => keycaps(settings.value.hotkeys.record).join('+'))
 /** Recordings run for minutes; a timer-driven pulse keeps the header from repainting every refresh. */
 const dotOpacity = useSlowPulse(computed(() => status.value.phase === 'recording'), { periodMs: 2000, min: 0.35 })
 
+/**
+ * The one button whose water runs on its own, so the thing you reach for first is never quite
+ * still. It stops while a recording is live: that is the moment every frame belongs to the
+ * capture, and the button has a running clock on it to watch instead.
+ */
+const el = ref<HTMLButtonElement | null>(null)
+watchPostEffect(() => keepRippling(el.value, !off.value && !isActive.value))
+onUnmounted(() => keepRippling(el.value, false))
+
 async function onClick() {
   if (isActive.value) return stop()
   // Get out of the way so the recording shows what you're actually doing.
@@ -28,6 +38,7 @@ async function onClick() {
 
 <template>
   <button
+    ref="el"
     type="button"
     :disabled="busy || off"
     :title="
