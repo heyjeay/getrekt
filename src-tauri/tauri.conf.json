@@ -39,23 +39,6 @@
         "url": "splash.html",
         "maximizable": false,
         "minimizable": false
-      },
-      {
-        "label": "island",
-        "title": "GetRekt Recording",
-        "width": 300,
-        "height": 100,
-        "visible": false,
-        "resizable": false,
-        "decorations": false,
-        "transparent": true,
-        "shadow": false,
-        "skipTaskbar": true,
-        "alwaysOnTop": true,
-        "focus": false,
-        "focusable": false,
-        "contentProtected": true,
-        "backgroundThrottling": "disabled"
       }
     ],
     "security": {

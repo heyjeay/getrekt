@@ -207,10 +207,16 @@ pub fn region_frame(app: &AppHandle) -> Option<(u32, u32)> {
     app.state::<ShotService>().pending.lock().unwrap().as_ref().map(|frame| (frame.width, frame.height))
 }
 
-/// Out of the way, but still there for the next one.
+/// Closed, not hidden.
+///
+/// A hidden window is still a window, and a window is a renderer process: this one sat on 27 MB
+/// for the rest of the session after one screenshot, to show a picker nobody was looking at. It
+/// is built on demand above anyway, so closing it costs the difference between building and
+/// reusing on the next one — 249ms against 213ms, in this app's own logs, on something that only
+/// ever runs because a key was pressed.
 fn hide_selector(app: &AppHandle) {
     let Some(window) = app.get_webview_window(SELECT_WINDOW) else { return };
-    let _ = window.hide();
+    let _ = window.close();
 }
 
 

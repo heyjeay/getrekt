@@ -32,6 +32,58 @@ fn window(app: &AppHandle) -> Option<WebviewWindow> {
     app.get_webview_window(LABEL)
 }
 
+/// The island's window, built if it isn't there.
+///
+/// It used to be declared in tauri.conf.json, which means Tauri builds it at startup whether or
+/// not anything is ever recorded, and `visible: false` does not spare you any of it: a window is a
+/// renderer process, and that one sat idle for the life of the app to show a pill that appears for
+/// a few seconds at a time.
+///
+/// Built here instead, and closed again once a recording ends. There is no flash from building it
+/// late: the window is transparent and its drop-in runs on mount, so the couple of hundred
+/// milliseconds before the page is up are a transparent window with nothing in it, and the
+/// animation then plays off its own mount rather than off SHOWN_EVENT.
+fn window_or_build(app: &AppHandle) -> Option<WebviewWindow> {
+    if let Some(win) = window(app) {
+        return Some(win);
+    }
+    let built = tauri::WebviewWindowBuilder::new(app, LABEL, tauri::WebviewUrl::App("index.html".into()))
+        .title("GetRekt Recording")
+        .inner_size(300.0, 100.0)
+        .visible(false)
+        .resizable(false)
+        .decorations(false)
+        .transparent(true)
+        .shadow(false)
+        .skip_taskbar(true)
+        .always_on_top(true)
+        .focused(false)
+        .focusable(false)
+        .content_protected(true)
+        .background_throttling(tauri::utils::config::BackgroundThrottlingPolicy::Disabled)
+        .build();
+    match built {
+        Ok(win) => {
+            debug_log!("island window built");
+            Some(win)
+        }
+        Err(e) => {
+            crate::logs::warn(format!("island window couldn't be built: {e}"));
+            None
+        }
+    }
+}
+
+/// Whether anything is going on that the island will be wanted for again shortly. While a
+/// recording runs it peeks for every pause and resume, so it is kept; once nothing is recording
+/// the next peek is far enough off to be worth rebuilding for.
+fn still_needed(app: &AppHandle) -> bool {
+    matches!(
+        app.state::<crate::recorder::Recorder>().status().phase,
+        crate::recorder::Phase::Recording | crate::recorder::Phase::Paused
+    )
+}
+
 /// Top-centre of the monitor containing `anchor` (the recorded window or display), else the primary.
 /// The window sits flush with the top edge; the gap above the pill lives inside the window so the
 /// drop-in animation falls from the real edge of the screen rather than from an invisible line.
@@ -92,7 +144,7 @@ pub fn peek(app: &AppHandle, anchor: Option<(i32, i32)>, visible_ms: u64) {
     if !app.state::<SettingsStore>().get(app).show_island {
         return;
     }
-    let Some(win) = window(app) else { return };
+    let Some(win) = window_or_build(app) else { return };
 
     let anchor = {
         let mut stored = ANCHOR.lock().unwrap();
@@ -135,8 +187,14 @@ pub fn peek(app: &AppHandle, anchor: Option<(i32, i32)>, visible_ms: u64) {
         std::thread::sleep(Duration::from_millis(HIDE_ANIMATION_MS));
         if GENERATION.load(Ordering::SeqCst) == generation && HIDING.swap(false, Ordering::SeqCst) {
             if let Some(win) = window(&app) {
-                let _ = win.hide();
-                crate::rendering::set_active(&win, false);
+                if still_needed(&app) {
+                    let _ = win.hide();
+                    crate::rendering::set_active(&win, false);
+                } else {
+                    // Nothing is recording, so the next peek is its own event: give the process back.
+                    let _ = win.close();
+                    debug_log!("island window closed");
+                }
             }
         }
     });
