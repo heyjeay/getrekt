@@ -42,6 +42,26 @@ rustls = { version = "0.23", default-features = false, features = ["ring", "std"
 # Vendored with a small pause-timeline patch, see vendor/windows-capture/PATCHES.md
 windows-capture = { path = "vendor/windows-capture" }
 
+# Debug info is what makes `target` enormous, and almost none of it is ours. Cargo's default dev
+# profile emits full debug info for every crate in the tree, and cargo never collects the artifacts
+# a changed dependency leaves behind — so the folder only grows. It reached 64 GB once, and 14 GB
+# inside a single day's builds.
+#
+# Line tables are enough for our own code: a panic still names the file and line, which is what
+# gets read. Stepping through a dependency's internals in a debugger is the only thing lost, and
+# turning this back on for one crate is a line in this file when that day comes.
+[profile.dev]
+debug = "line-tables-only"
+
+# Dependencies get none at all. They are the bulk of it — 2.3 GB of rlibs and 693 MB of PDBs in
+# `deps` alone — and a backtrace through someone else's crate is a frame you read the name of.
+[profile.dev.package."*"]
+debug = false
+
+# Build scripts and proc macros run at compile time and are never debugged here.
+[profile.dev.build-override]
+debug = false
+
 [profile.release]
 codegen-units = 1
 lto = true

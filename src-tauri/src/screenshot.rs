@@ -405,6 +405,15 @@ pub fn list(app: &AppHandle) -> Result<Vec<ShotFile>, String> {
         .filter(|entry| entry.path().extension().is_some_and(|ext| ext.eq_ignore_ascii_case("png")))
         .filter_map(|entry| {
             let path = entry.path();
+            // Folders behind the code aren't in the list at all, so nothing of theirs reaches the
+            // window. Asked first, because it used to be a retain() at the end: every locked shot
+            // was opened, its header parsed and a thumbnail decoded out of it before being thrown
+            // away. With a folder of a few thousand behind the code that is the bulk of the work,
+            // and it ran again on every refresh — which follows every screenshot taken.
+            let owner = app_of(&path, &dir);
+            if crate::lock::hidden(app, &owner) {
+                return None;
+            }
             let meta = entry.metadata().ok()?;
             let taken_at = meta
                 .modified()
@@ -414,7 +423,7 @@ pub fn list(app: &AppHandle) -> Result<Vec<ShotFile>, String> {
                 .unwrap_or_default();
             let (width, height) = size_of_png(&path).unwrap_or((0, 0));
             Some(ShotFile {
-                app: app_of(&path, &dir),
+                app: owner,
                 name: path.file_name()?.to_string_lossy().into_owned(),
                 thumb_path: thumbnail(app, &path).unwrap_or_else(|_| path.to_string_lossy().into_owned()),
                 path: path.to_string_lossy().into_owned(),
@@ -428,8 +437,6 @@ pub fn list(app: &AppHandle) -> Result<Vec<ShotFile>, String> {
             })
         })
         .collect();
-    // Folders behind the code aren't in the list at all, so nothing of theirs reaches the window.
-    shots.retain(|shot| !crate::lock::hidden(app, &shot.app));
     shots.sort_by(|a, b| b.taken_at.cmp(&a.taken_at));
     Ok(shots)
 }
@@ -473,9 +480,10 @@ fn size_of_png(path: &std::path::Path) -> Option<(u32, u32)> {
 /// A small JPEG of a shot, made once and kept in the app's own folder.
 /// Where a screenshot's small copy is kept. The app folder is part of the name, so two shots
 /// taken in the same second from different games don't land on each other.
+/// Only names the file. Making the folder is the writer's job: naming happens once per shot on
+/// every listing, and most of those only go on to read.
 fn thumb_file(app: &AppHandle, shot: &std::path::Path) -> Result<PathBuf, String> {
     let dir = app.path().app_local_data_dir().map_err(|e| e.to_string())?.join("shots").join("thumbs");
-    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let name = shot.file_stem().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     let parent = shot.parent().and_then(|p| p.file_name()).map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     Ok(dir.join(format!("{parent}-{name}.jpg")))
@@ -497,6 +505,9 @@ fn write_thumb(grab: &Grab, to: &std::path::Path) -> Result<(), String> {
     let jpeg = ImageEncoder::new(ImageFormat::Jpeg, ImageEncoderPixelFormat::Bgra8)
         .and_then(|encoder| encoder.encode(&small, width, height))
         .map_err(|e| e.to_string())?;
+    if let Some(dir) = to.parent() {
+        std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    }
     std::fs::write(to, jpeg).map_err(|e| e.to_string())
 }
 
@@ -528,6 +539,9 @@ fn thumbnail(app: &AppHandle, shot: &std::path::Path) -> Result<String, String> 
     let jpeg = ImageEncoder::new(ImageFormat::Jpeg, ImageEncoderPixelFormat::Rgba8)
         .and_then(|encoder| encoder.encode(&small, width, height))
         .map_err(|e| e.to_string())?;
+    if let Some(dir) = thumb.parent() {
+        std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    }
     std::fs::write(&thumb, jpeg).map_err(|e| e.to_string())?;
     Ok(thumb.to_string_lossy().into_owned())
 }
