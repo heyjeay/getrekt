@@ -57,6 +57,11 @@ const COOLDOWN: Duration = Duration::from_secs(8);
 /// After a microphone error (a sleeping PC, a driver reset, another app taking the device), wait
 /// this long and open it again, rather than going deaf until GetRekt restarts.
 const MIC_RETRY: Duration = Duration::from_secs(3);
+/// The longest that wait grows to. Three seconds is right for a device that is merely busy; a
+/// microphone that isn't plugged in never comes back, and asking Windows for it twenty times a
+/// minute for the rest of the session wakes the CPU and fills the log for nothing. Measured on a
+/// PC with no capture device at all: 460 failures in 23 minutes.
+const MIC_RETRY_MAX: Duration = Duration::from_secs(60);
 /// A working capture stream delivers buffers constantly, silence included. Nothing at all for this
 /// long means the stream died quietly, so it gets reopened.
 const MIC_STALL: Duration = Duration::from_secs(30);
@@ -371,34 +376,47 @@ fn start_listener(app: AppHandle, model: PathBuf, stop: Arc<AtomicBool>) {
                             s.error = Some(format!("Can't hear the microphone: {e}. Still trying."));
                         });
                     }
-                    std::thread::sleep(MIC_RETRY);
+                    // Ease off as the failures mount, so a microphone that is never coming back
+                    // costs a wakeup a minute rather than twenty.
+                    std::thread::sleep((MIC_RETRY * failures).min(MIC_RETRY_MAX));
                 }
             }
         }
         crate::logs::info("voice command stopped listening");
     });
     let _ = std::thread::Builder::new().name("voice-words".into()).spawn(move || {
-        let ctx = match load_model(&model) {
-            Ok(ctx) => ctx,
-            Err(e) => {
-                crate::logs::warn(format!("voice model failed to load: {e}"));
-                // Without it nothing can be understood, so don't keep claiming to listen.
-                let message = match captions::cpu_ready() {
-                    Err(cpu) => cpu,
-                    Ok(()) => "The voice model couldn't be loaded. Turn “clip that” off and on to fetch it again.".into(),
-                };
-                app.state::<VoiceService>().publish(&app, |s| {
-                    s.listening = false;
-                    s.error = Some(message);
-                });
-                return;
-            }
-        };
+        // The model is 74 MB and is held for as long as GetRekt runs. Nothing can be transcribed
+        // before the microphone hands over a burst of speech, and on a PC whose microphone is
+        // unplugged that never arrives at all — so it waits for the first one rather than loading
+        // while the app starts. The first "clip that" of a session pays a moment for it.
+        let mut loaded: Option<whisper_rs::WhisperContext> = None;
         while let Ok(Utterance { audio, level_db, over_floor_db, long }) = heard.recv() {
             if stop.load(Ordering::SeqCst) {
                 break;
             }
-            match transcribe(&ctx, &audio) {
+            if loaded.is_none() {
+                match load_model(&model) {
+                    Ok(ctx) => loaded = Some(ctx),
+                    Err(e) => {
+                        crate::logs::warn(format!("voice model failed to load: {e}"));
+                        // Without it nothing can be understood, so don't keep claiming to listen.
+                        let message = match captions::cpu_ready() {
+                            Err(cpu) => cpu,
+                            Ok(()) => "The voice model couldn't be loaded. Turn “clip that” off and on to fetch it again.".into(),
+                        };
+                        app.state::<VoiceService>().publish(&app, |s| {
+                            s.listening = false;
+                            s.error = Some(message);
+                        });
+                        return;
+                    }
+                }
+            }
+            let ctx = match loaded.as_ref() {
+                Some(ctx) => ctx,
+                None => return,
+            };
+            match transcribe(ctx, &audio) {
                 Ok(text) => {
                     debug_log!("voice heard: {text:?} at {level_db:.0} dB");
                     let service = app.state::<VoiceService>();
@@ -535,6 +553,14 @@ pub fn is_command(text: &str) -> bool {
 
 /// The microphone to listen to: the one picked in Settings, else the Windows default. Returns its
 /// id too, so the listener can notice when the default changes.
+/// The picked microphone we last said was missing.
+///
+/// The retry loop rations its own message — loud once, then every twentieth. This one was logged
+/// on every attempt regardless, which is what actually filled the log: 445 copies of it in 22
+/// minutes against 23 of the message that was being rationed. Said once per device now, and again
+/// if a different one goes missing or that one comes back and leaves again.
+static MISSING_MIC: Mutex<Option<String>> = Mutex::new(None);
+
 fn open_mic(wanted: Option<&str>) -> Result<(wasapi::Device, String, String), BoxError> {
     let enumerator = DeviceEnumerator::new()?;
     if let Some(id) = wanted {
@@ -542,10 +568,15 @@ fn open_mic(wanted: Option<&str>) -> Result<(wasapi::Device, String, String), Bo
             let device = device?;
             if device.get_id()? == id {
                 let (id, name) = (device.get_id()?, device.get_friendlyname()?);
+                *MISSING_MIC.lock().unwrap_or_else(|e| e.into_inner()) = None;
                 return Ok((device, id, name));
             }
         }
-        crate::logs::warn("the microphone picked for the voice command isn't connected; using the default");
+        let mut missing = MISSING_MIC.lock().unwrap_or_else(|e| e.into_inner());
+        if missing.as_deref() != Some(id) {
+            crate::logs::warn("the microphone picked for the voice command isn't connected; using the default");
+            *missing = Some(id.to_string());
+        }
     }
     let device = enumerator.get_default_device(&Direction::Capture)?;
     let (id, name) = (device.get_id()?, device.get_friendlyname()?);
