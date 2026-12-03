@@ -241,19 +241,29 @@
 }
 
 /* The muted buttons are near-black, so the same crest reads far hotter on them than on the red. */
-.gr-fill-muted > canvas.gr-ripple {
+.gr-fill-muted > .gr-ripple {
   opacity: 0.7;
 }
 
-canvas.gr-ripple {
+/*
+ * The wrapper, which is what clips. The canvas inside hangs one cell past the button on every
+ * side so the simulation's dead boundary ring falls outside it, and that overhang is cut to the
+ * button's own rounded shape here rather than by putting overflow on the button, which would
+ * also cut off the icons, badges and sliding label it is meant to let out.
+ */
+.gr-ripple {
   position: absolute;
   inset: 0;
   z-index: -1;
-  width: 100%;
-  height: 100%;
+  overflow: hidden;
   border-radius: inherit;
-  image-rendering: pixelated;
   pointer-events: none;
+}
+
+/* Position and size are set per field, from the grid it ended up with. */
+.gr-ripple > canvas {
+  position: absolute;
+  image-rendering: pixelated;
 }
 
 .gr-fill-muted {

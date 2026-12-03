@@ -86,6 +86,10 @@ const WAKE_POWER = 1.4
 
 type Field = {
   host: HTMLElement
+  /** Clips the canvas's one-cell overhang to the button's rounded shape. */
+  clip: HTMLElement
+  /** The grid without its dead boundary ring: what actually covers the button. */
+  live: { w: number; h: number }
   canvas: HTMLCanvasElement
   ctx: CanvasRenderingContext2D
   image: ImageData
@@ -108,19 +112,40 @@ const calmer = window.matchMedia('(prefers-reduced-motion: reduce)')
 let frame: number | null = null
 
 function makeField(host: HTMLElement): Field | null {
-  const w = Math.ceil(host.clientWidth / CELL)
-  const h = Math.ceil(host.clientHeight / CELL)
-  if (w < 3 || h < 3) return null
+  /*
+   * A ring of cells wider and taller than the button needs, because the simulation never writes
+   * its own boundary: `simulate` runs 1..w-2, so the outermost cells hold zero for ever. Sized to
+   * the button exactly, that dead ring is a cell of blank all the way round — 7px of 36 on a
+   * header button, which is a third of its height and reads as the ripple being cut off before it
+   * reaches the edge. So the grid is grown by one cell on each side and the canvas hung one cell
+   * outside the button, which puts the dead ring beyond it and the live water edge to edge.
+   */
+  const live = { w: Math.ceil(host.clientWidth / CELL), h: Math.ceil(host.clientHeight / CELL) }
+  if (live.w < 2 || live.h < 2) return null
+  const w = live.w + 2
+  const h = live.h + 2
+
+  // The wrapper is what clips, so the overhang is cut to the button's own rounded shape without
+  // the button itself having to hide what it is meant to let out.
+  const clip = document.createElement('span')
+  clip.className = 'gr-ripple'
 
   const canvas = document.createElement('canvas')
-  canvas.className = 'gr-ripple'
   canvas.width = w
   canvas.height = h
+  canvas.style.left = `${-100 / live.w}%`
+  canvas.style.top = `${-100 / live.h}%`
+  canvas.style.width = `${(100 * w) / live.w}%`
+  canvas.style.height = `${(100 * h) / live.h}%`
+  clip.append(canvas)
+
   const ctx = canvas.getContext('2d')
   if (!ctx) return null
 
   return {
     host,
+    clip,
+    live,
     canvas,
     ctx,
     image: ctx.createImageData(w, h),
@@ -227,8 +252,8 @@ function loop(now: number) {
   fields.forEach((f, host) => {
     // Gone from the page, or no longer a button of the kind this draws on: a tab loses its fill
     // class the moment another is chosen, and its water should go with it.
-    if (!f.canvas.isConnected || !f.host.matches(HOSTS) || !step(f, now)) {
-      f.canvas.remove()
+    if (!f.clip.isConnected || !f.host.matches(HOSTS) || !step(f, now)) {
+      f.clip.remove()
       host.classList.remove('gr-rippling')
       fields.delete(host)
     }
@@ -265,9 +290,12 @@ function start() {
 function cellUnder(f: Field, event: PointerEvent) {
   const box = f.host.getBoundingClientRect()
   if (!box.width || !box.height) return null
+  // Into the live region, which starts one cell in: the button's top-left corner is cell (1, 1).
+  const at = (along: number, of: number, cells: number) =>
+    Math.max(1, Math.min(cells, 1 + Math.floor((along / of) * cells)))
   return {
-    x: Math.floor(((event.clientX - box.left) / box.width) * f.w),
-    y: Math.floor(((event.clientY - box.top) / box.height) * f.h),
+    x: at(event.clientX - box.left, box.width, f.live.w),
+    y: at(event.clientY - box.top, box.height, f.live.h),
   }
 }
 
@@ -298,7 +326,7 @@ function press(event: PointerEvent) {
   }
   // Re-attached as well as attached: a render can replace the button's children while its water
   // is still moving, and the canvas goes with them.
-  if (!f.canvas.isConnected) host.append(f.canvas)
+  if (!f.clip.isConnected) host.append(f.clip)
 
   const at = cellUnder(f, event)
   if (!at) return
@@ -353,7 +381,7 @@ export function keepRippling(host: HTMLElement | null, on: boolean) {
     host.classList.add('gr-rippling')
     drop(f, f.w >> 1, f.h >> 1, WAKE_POWER)
   }
-  if (!f.canvas.isConnected) host.append(f.canvas)
+  if (!f.clip.isConnected) host.append(f.clip)
   f.idle = true
   f.nextDrop = performance.now() + IDLE_MIN_MS
   start()
