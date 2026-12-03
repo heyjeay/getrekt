@@ -12,11 +12,14 @@ import { useNotch } from '@/composables/useNotch'
 import { useShots, shotSrc, shotThumbSrc, type ShotFile } from '@/composables/useShots'
 import ShotCard from '@/components/ShotCard.vue'
 import MediaViewer, { type ViewerItem } from '@/components/MediaViewer.vue'
+import MediaGrid from '@/components/MediaGrid.vue'
 import DescribeShotDialog from '@/components/DescribeShotDialog.vue'
 import { keycaps, useSettings } from '@/composables/useSettings'
 import { formatClock } from '@/composables/useRecorder'
 
 const router = useRouter()
+/** The scrolling element, handed to the grids so they can tell which rows are in view. */
+const page = ref<HTMLElement | null>(null)
 const { recordings, loaded, refresh, remove, reveal, copy, update } = useLibrary()
 const { settings } = useSettings()
 const shots = useShots()
@@ -48,6 +51,11 @@ const appOf = (clip: Recording) =>
     .slice(0, 40)
 
 const shownShots = computed(() => shots.shots.value.filter((shot) => !shotApp.value || shot.app === shotApp.value))
+
+type Mixed = { at: number; clip: Recording | null; shot: ShotFile | null }
+const mixedKey = (item: Mixed) => (item.clip ? item.clip.id : item.shot!.path)
+const shotKey = (shot: ShotFile) => shot.path
+const clipKey = (clip: Recording) => clip.id
 
 const asItem = {
   shot: (shot: ShotFile): ViewerItem => ({
@@ -261,7 +269,7 @@ onMounted(() => {
 </script>
 
 <template>
-  <section class="h-full overflow-y-auto px-3 py-4 sm:px-6 sm:py-6 lg:px-8 lg:py-7">
+  <section ref="page" class="h-full overflow-y-auto px-3 py-4 sm:px-6 sm:py-6 lg:px-8 lg:py-7">
     <template v-if="!empty">
       <header class="mb-4 flex flex-wrap items-end justify-between gap-3 px-1 sm:mb-6">
         <div>
@@ -365,77 +373,66 @@ onMounted(() => {
         </p>
       </div>
 
-      <TransitionGroup
-        v-if="kind === 'all' || kind === 'starred'"
-        tag="div"
-        name="grid"
-        class="relative grid grid-cols-[repeat(auto-fill,minmax(min(100%,270px),1fr))] gap-3 sm:gap-5 lg:gap-6"
-      >
-        <p v-if="kind === 'starred' && !starred.length" class="col-span-full py-16 text-center text-sm text-stone-500">
+      <template v-if="kind === 'all' || kind === 'starred'">
+        <p v-if="kind === 'starred' && !starred.length" class="py-16 text-center text-sm text-stone-500">
           Nothing starred yet. Open a clip or a screenshot and press S.
         </p>
-        <template v-for="item in mixed" :key="item.clip ? item.clip.id : item.shot!.path">
-          <ClipCard
-            v-if="item.clip"
-            :clip="item.clip"
-            :thumb-url="thumbSrc(item.clip)"
-            @contextmenu="cardMenu($event, asItem.video(item.clip!), appOf(item.clip!))"
-            @open="show(item.clip!.id)"
-            @reveal="reveal(item.clip!.id)"
-            @delete="remove(item.clip!.id)"
-          />
-          <ShotCard
-            v-else-if="item.shot"
-            :shot="item.shot"
-            :thumb-url="shotThumbSrc(item.shot)"
-            @contextmenu="cardMenu($event, asItem.shot(item.shot!), item.shot!.app)"
-            @open="show(item.shot!.path)"
-            @copy="shots.copy(item.shot!)"
-            @reveal="shots.reveal(item.shot!)"
-            @delete="shots.remove(item.shot!)"
-          />
-        </template>
-      </TransitionGroup>
+        <MediaGrid :items="mixed" :key-of="mixedKey" :scroller="page">
+          <template #default="{ item }">
+            <ClipCard
+              v-if="item.clip"
+              :clip="item.clip"
+              :thumb-url="thumbSrc(item.clip)"
+              @contextmenu="cardMenu($event, asItem.video(item.clip!), appOf(item.clip!))"
+              @open="show(item.clip!.id)"
+              @reveal="reveal(item.clip!.id)"
+              @delete="remove(item.clip!.id)"
+            />
+            <ShotCard
+              v-else-if="item.shot"
+              :shot="item.shot"
+              :thumb-url="shotThumbSrc(item.shot)"
+              @contextmenu="cardMenu($event, asItem.shot(item.shot!), item.shot!.app)"
+              @open="show(item.shot!.path)"
+              @copy="shots.copy(item.shot!)"
+              @reveal="shots.reveal(item.shot!)"
+              @delete="shots.remove(item.shot!)"
+            />
+          </template>
+        </MediaGrid>
+      </template>
 
-      <TransitionGroup
-        v-else-if="kind === 'shots'"
-        tag="div"
-        name="grid"
-        class="relative grid grid-cols-[repeat(auto-fill,minmax(min(100%,270px),1fr))] gap-3 sm:gap-5 lg:gap-6"
-      >
-        <ShotCard
-          v-for="shot in shownShots"
-          :key="shot.path"
-          :shot="shot"
-          :thumb-url="shotThumbSrc(shot)"
-          @contextmenu="cardMenu($event, asItem.shot(shot), shot.app)"
-          @open="show(shot.path)"
-          @copy="shots.copy(shot)"
-          @reveal="shots.reveal(shot)"
-          @delete="shots.remove(shot)"
-        />
-        <p v-if="!shownShots.length" class="col-span-full py-16 text-center text-sm text-stone-500">
+      <template v-else-if="kind === 'shots'">
+        <MediaGrid :items="shownShots" :key-of="shotKey" :scroller="page">
+          <template #default="{ item }">
+            <ShotCard
+              :shot="item"
+              :thumb-url="shotThumbSrc(item)"
+              @contextmenu="cardMenu($event, asItem.shot(item), item.app)"
+              @open="show(item.path)"
+              @copy="shots.copy(item)"
+              @reveal="shots.reveal(item)"
+              @delete="shots.remove(item)"
+            />
+          </template>
+        </MediaGrid>
+        <p v-if="!shownShots.length" class="py-16 text-center text-sm text-stone-500">
           {{ shots.shots.value.length ? `Nothing from ${shotApp} yet.` : 'No screenshots yet. Press Print Screen while you play.' }}
         </p>
-      </TransitionGroup>
+      </template>
 
-      <TransitionGroup
-        v-else-if="visible.length"
-        tag="div"
-        name="grid"
-        class="relative grid grid-cols-[repeat(auto-fill,minmax(min(100%,270px),1fr))] gap-3 sm:gap-5 lg:gap-6"
-      >
-        <ClipCard
-          v-for="clip in visible"
-          :key="clip.id"
-          :clip="clip"
-          :thumb-url="thumbSrc(clip)"
-          @contextmenu="cardMenu($event, asItem.video(clip), appOf(clip))"
-          @open="show(clip.id)"
-          @reveal="reveal(clip.id)"
-          @delete="remove(clip.id)"
-        />
-      </TransitionGroup>
+      <MediaGrid v-else-if="visible.length" :items="visible" :key-of="clipKey" :scroller="page">
+        <template #default="{ item }">
+          <ClipCard
+            :clip="item"
+            :thumb-url="thumbSrc(item)"
+            @contextmenu="cardMenu($event, asItem.video(item), appOf(item))"
+            @open="show(item.id)"
+            @reveal="reveal(item.id)"
+            @delete="remove(item.id)"
+          />
+        </template>
+      </MediaGrid>
 
       <p v-else class="py-16 text-center text-sm text-stone-500">Nothing here yet.</p>
 
@@ -509,20 +506,5 @@ onMounted(() => {
   .viewer-leave-to {
     transform: none;
   }
-}
-
-.grid-enter-active,
-.grid-leave-active {
-  transition:
-    opacity 220ms ease,
-    transform 260ms cubic-bezier(0.22, 1, 0.36, 1);
-}
-.grid-enter-from,
-.grid-leave-to {
-  opacity: 0;
-  transform: scale(0.96);
-}
-.grid-move {
-  transition: transform 300ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 </style>
