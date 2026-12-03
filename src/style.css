@@ -270,27 +270,6 @@ canvas.gr-ripple {
   border-color: rgb(var(--accent-rgb) / 0.32);
 }
 
-@media (hover: hover) and (pointer: fine) {
-  :where(.gr-shine) {
-    position: relative;
-    overflow: hidden;
-  }
-  .gr-shine::after {
-    content: '';
-    position: absolute;
-    inset: 0;
-    left: -75%;
-    width: 45%;
-    background: linear-gradient(115deg, transparent 0%, rgba(255, 255, 255, 0.04) 40%, rgba(255, 255, 255, 0.09) 50%, rgba(255, 255, 255, 0.04) 60%, transparent 100%);
-    transform: skewX(-20deg);
-    transition: left 0.7s ease;
-    pointer-events: none;
-  }
-  .gr-shine:hover::after {
-    left: 130%;
-  }
-}
-
 /*
  * Literal stops on purpose. These run across the line box, not the letters, so the glyph shows
  * only the middle of them; the accent tokens above are that middle, and are not interchangeable
@@ -310,10 +289,4 @@ canvas.gr-ripple {
   letter-spacing: 0.2em;
   text-transform: uppercase;
   color: rgb(148 139 136);
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .gr-shine::after {
-    transition: none;
-  }
 }

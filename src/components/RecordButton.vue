@@ -49,7 +49,7 @@ async function onClick() {
           : `Start recording (${hotkey})`
     "
     :aria-label="isActive ? 'Stop recording' : 'Start recording'"
-    class="gr-fill-soft gr-shine flex h-9 min-w-9 items-center justify-center gap-2.5 rounded-xl px-3 text-[11px] font-black tracking-widest uppercase shadow-[inset_0_1px_0_0_rgba(255,255,255,0.1)]! transition-all active:scale-95 disabled:opacity-60 sm:h-11 sm:min-w-11 sm:rounded-[14px] sm:px-4"
+    class="gr-fill-soft flex h-9 min-w-9 items-center justify-center gap-2.5 rounded-xl px-3 text-[11px] font-black tracking-widest uppercase shadow-[inset_0_1px_0_0_rgba(255,255,255,0.1)]! transition-all active:scale-95 disabled:opacity-60 sm:h-11 sm:min-w-11 sm:rounded-[14px] sm:px-4"
     @click="onClick"
   >
     <!-- Dot and clock change constantly while recording: own layers, so the blurred header isn't redrawn. -->

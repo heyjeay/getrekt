@@ -115,7 +115,7 @@ onMounted(async () => {
           </button>
           <RouterLink
             :to="{ name: 'edit', params: { id: clip.id } }"
-            class="gr-fill-soft gr-shine flex h-9 items-center gap-2 rounded-xl px-3 text-xs font-bold text-white transition-all active:scale-95 sm:h-10"
+            class="gr-fill-soft flex h-9 items-center gap-2 rounded-xl px-3 text-xs font-bold text-white transition-all active:scale-95 sm:h-10"
             title="Trim, filters, crop and more"
           >
             <AppIcon name="sliders" :size="15" :stroke="2.2" />
@@ -175,7 +175,7 @@ onMounted(async () => {
       </div>
       <p class="mb-1 font-black">Clip not found</p>
       <p class="mb-5 text-sm text-stone-400">It may have been deleted or moved.</p>
-      <RouterLink :to="{ name: 'library' }" class="gr-fill-soft gr-shine inline-block rounded-xl px-5 py-2.5 text-sm font-bold">
+      <RouterLink :to="{ name: 'library' }" class="gr-fill-soft inline-block rounded-xl px-5 py-2.5 text-sm font-bold">
         Back to clips
       </RouterLink>
     </div>

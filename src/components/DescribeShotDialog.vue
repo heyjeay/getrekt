@@ -110,7 +110,7 @@ onUnmounted(() => window.removeEventListener('keydown', onKey))
         <button type="button" class="gr-fill-muted h-11 rounded-xl px-4 text-sm font-bold" :disabled="busy" @click="emit('close')">
           Cancel
         </button>
-        <button type="submit" class="gr-fill-soft gr-shine h-11 rounded-xl px-5 text-sm font-bold" :disabled="busy">Save</button>
+        <button type="submit" class="gr-fill-soft h-11 rounded-xl px-5 text-sm font-bold" :disabled="busy">Save</button>
       </div>
     </form>
   </div>

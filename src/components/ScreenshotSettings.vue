@@ -112,7 +112,7 @@ onMounted(refresh)
     <div v-if="settings.takePrintScreen && printScreenTaken" class="mb-3 flex flex-wrap items-center gap-3 rounded-2xl bg-paused/10 p-3">
       <AppIcon name="keyboard" :size="16" class="shrink-0 text-paused" />
       <p class="min-w-0 flex-1 text-xs leading-5 text-stone-300">Windows is still holding Print Screen.</p>
-      <button type="button" class="gr-fill-soft gr-shine h-9 shrink-0 rounded-xl px-4 text-xs font-bold" :disabled="busy" @click="takeBack">
+      <button type="button" class="gr-fill-soft h-9 shrink-0 rounded-xl px-4 text-xs font-bold" :disabled="busy" @click="takeBack">
         Try again
       </button>
     </div>
@@ -204,7 +204,7 @@ onMounted(refresh)
     </div>
 
     <div class="mt-3 flex flex-wrap gap-2 border-t border-white/[0.05] pt-3">
-      <button type="button" class="gr-fill-soft gr-shine h-9 rounded-xl px-4 text-xs font-bold" @click="test('source')">
+      <button type="button" class="gr-fill-soft h-9 rounded-xl px-4 text-xs font-bold" @click="test('source')">
         <AppIcon name="image" :size="13" class="mr-1 inline" />
         Take one now
       </button>

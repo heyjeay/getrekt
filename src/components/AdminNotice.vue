@@ -53,7 +53,7 @@ onUnmounted(() => window.removeEventListener('focus', look))
       <strong class="font-bold text-white">{{ state.blockedBy }}</strong> is running as administrator. Windows won't let GetRekt see
       your keys while you're in it, so Print Screen and the hotkeys do nothing there until GetRekt runs as administrator too.
     </p>
-    <button type="button" class="gr-fill-soft gr-shine h-9 shrink-0 rounded-xl px-4 text-xs font-bold" :disabled="busy" @click="restart">
+    <button type="button" class="gr-fill-soft h-9 shrink-0 rounded-xl px-4 text-xs font-bold" :disabled="busy" @click="restart">
       Restart as administrator
     </button>
     <p v-if="error" role="alert" class="w-full text-xs text-rose-300">{{ error }}</p>

@@ -356,7 +356,7 @@ onMounted(() => {
       </div>
 
       <div v-if="kind === 'shots'" class="mb-4 flex flex-wrap items-center gap-2 px-1 sm:mb-6">
-        <button type="button" class="gr-fill-soft gr-shine h-9 rounded-xl px-4 text-xs font-bold" @click="shots.take('region')">
+        <button type="button" class="gr-fill-soft h-9 rounded-xl px-4 text-xs font-bold" @click="shots.take('region')">
           <AppIcon name="image" :size="13" class="mr-1 inline" />
           Grab an area
         </button>
@@ -463,7 +463,7 @@ onMounted(() => {
 
     <div v-else-if="loaded" class="grid h-full place-items-center">
       <div class="gr-surface mx-3 max-w-sm rounded-3xl px-8 py-9 text-center">
-        <div class="gr-fill-soft gr-shine mx-auto mb-5 grid size-16 place-items-center rounded-full">
+        <div class="gr-fill-soft mx-auto mb-5 grid size-16 place-items-center rounded-full">
           <span class="size-6 rounded-full bg-rec shadow-[0_0_20px_rgba(246,61,52,0.6)]" />
         </div>
         <h1 class="mb-2 text-2xl font-black tracking-tight">No clips yet</h1>

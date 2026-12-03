@@ -330,7 +330,7 @@ onUnmounted(() => {
           <button
             type="button"
             :title="current.kind === 'shot' ? 'Copy the picture' : 'Copy the file, to paste into Discord'"
-            class="gr-fill-soft gr-shine h-9 rounded-xl px-4 text-xs font-bold"
+            class="gr-fill-soft h-9 rounded-xl px-4 text-xs font-bold"
             @click="emit('copy', current)"
           >
             <AppIcon name="stack" :size="13" class="mr-1 inline" />

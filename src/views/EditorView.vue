@@ -862,7 +862,7 @@ onUnmounted(() => {
         </button>
         <button
           type="button"
-          class="gr-fill-soft gr-shine flex h-9 items-center gap-2 rounded-xl px-3 text-xs font-black tracking-wide uppercase transition-all active:scale-95 disabled:opacity-50 sm:h-10 sm:px-4"
+          class="gr-fill-soft flex h-9 items-center gap-2 rounded-xl px-3 text-xs font-black tracking-wide uppercase transition-all active:scale-95 disabled:opacity-50 sm:h-10 sm:px-4"
           :disabled="saving || !durationMs"
           @click="save"
         >
@@ -1056,7 +1056,7 @@ onUnmounted(() => {
               <button
                 v-else
                 type="button"
-                class="gr-fill-soft gr-shine flex h-10 w-full items-center justify-center gap-2 rounded-xl text-xs font-black tracking-wide uppercase disabled:opacity-60"
+                class="gr-fill-soft flex h-10 w-full items-center justify-center gap-2 rounded-xl text-xs font-black tracking-wide uppercase disabled:opacity-60"
                 :disabled="transcribing"
                 @click="makeCaptions"
               >
@@ -1163,7 +1163,7 @@ onUnmounted(() => {
             </p>
             <button
               type="button"
-              class="gr-fill-soft gr-shine flex h-10 w-full items-center justify-center gap-2 rounded-xl text-xs font-black tracking-wide uppercase disabled:opacity-60"
+              class="gr-fill-soft flex h-10 w-full items-center justify-center gap-2 rounded-xl text-xs font-black tracking-wide uppercase disabled:opacity-60"
               :disabled="scanning"
               @click="findHighlights"
             >
@@ -1308,7 +1308,7 @@ onUnmounted(() => {
     <div class="gr-surface max-w-sm rounded-3xl px-8 py-7">
       <p class="mb-1 font-black">Clip not found</p>
       <p class="mb-5 text-sm text-stone-400">It may have been deleted or moved.</p>
-      <RouterLink :to="{ name: 'library' }" class="gr-fill-soft gr-shine inline-block rounded-xl px-5 py-2.5 text-sm font-bold">Back to clips</RouterLink>
+      <RouterLink :to="{ name: 'library' }" class="gr-fill-soft inline-block rounded-xl px-5 py-2.5 text-sm font-bold">Back to clips</RouterLink>
     </div>
   </div>
 </template>

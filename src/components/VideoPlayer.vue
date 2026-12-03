@@ -184,7 +184,7 @@ defineExpose({ toggle })
           v-if="!playing"
           type="button"
           aria-label="Play"
-          class="gr-fill-soft gr-shine absolute top-1/2 left-1/2 grid size-16 -translate-x-1/2 -translate-y-1/2 place-items-center rounded-full shadow-[0_12px_40px_rgba(0,0,0,0.55)] transition-transform hover:scale-105 active:scale-95 sm:size-20"
+          class="gr-fill-soft absolute top-1/2 left-1/2 grid size-16 -translate-x-1/2 -translate-y-1/2 place-items-center rounded-full shadow-[0_12px_40px_rgba(0,0,0,0.55)] transition-transform hover:scale-105 active:scale-95 sm:size-20"
           @click="toggle"
         >
           <AppIcon name="play" :size="30" filled :stroke="0" />

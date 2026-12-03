@@ -75,7 +75,7 @@ async function go() {
 
           <div class="mt-4 flex justify-end gap-2">
             <button type="button" class="gr-fill-muted h-9 rounded-xl px-4 text-xs font-bold" @click="close">Cancel</button>
-            <button type="button" class="gr-fill-soft gr-shine h-9 rounded-xl px-5 text-xs font-bold" :disabled="busy || !code" @click="go">
+            <button type="button" class="gr-fill-soft h-9 rounded-xl px-5 text-xs font-bold" :disabled="busy || !code" @click="go">
               Unlock
             </button>
           </div>

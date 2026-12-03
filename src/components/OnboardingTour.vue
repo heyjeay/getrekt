@@ -146,7 +146,7 @@ onUnmounted(() => window.removeEventListener('keydown', onKey))
           />
         </div>
         <button v-if="step > 0" type="button" class="btn gr-fill-muted" @click="step--">Back</button>
-        <button type="button" class="btn gr-fill-soft gr-shine" :disabled="saving" @click="next">
+        <button type="button" class="btn gr-fill-soft" :disabled="saving" @click="next">
           {{ last ? 'Start clipping' : 'Next' }}
         </button>
       </footer>

@@ -128,7 +128,7 @@ onUnmounted(() => {
           GetRekt learns how quiet and how far away you can be, and how your voice sounds from there, so it stops missing you.
         </p>
         <p class="mt-2 text-xs text-stone-500">Nothing gets clipped while you do this.</p>
-        <button type="button" class="btn gr-fill-soft gr-shine mt-5 w-full" @click="start">Start</button>
+        <button type="button" class="btn gr-fill-soft mt-5 w-full" @click="start">Start</button>
       </template>
 
       <!-- Listening -->
@@ -187,7 +187,7 @@ onUnmounted(() => {
 
         <div class="mt-5 flex gap-2">
           <button type="button" class="btn gr-fill-muted flex-1" @click="close">Cancel</button>
-          <button type="button" class="btn gr-fill-soft gr-shine flex-1" :disabled="usable < ENOUGH || phase === 'saving'" @click="finish">
+          <button type="button" class="btn gr-fill-soft flex-1" :disabled="usable < ENOUGH || phase === 'saving'" @click="finish">
             {{ phase === 'saving' ? 'Saving…' : usable < ENOUGH ? `Save (${usable}/${ENOUGH})` : 'Save' }}
           </button>
         </div>
@@ -226,7 +226,7 @@ onUnmounted(() => {
             It understood you every time, so there was nothing new to learn.
           </li>
         </ul>
-        <button type="button" class="btn gr-fill-soft gr-shine mt-5 w-full" @click="close">Done</button>
+        <button type="button" class="btn gr-fill-soft mt-5 w-full" @click="close">Done</button>
       </template>
 
       <p v-if="error" role="alert" class="mt-3 rounded-xl bg-rose-500/10 px-3 py-2 text-xs text-rose-300">{{ error }}</p>

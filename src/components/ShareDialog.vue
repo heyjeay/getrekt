@@ -593,7 +593,7 @@ onUnmounted(() => {
           <button v-if="exported && exported.platform === platformId" type="button" class="btn gr-fill-muted" :disabled="posting" @click="openUpload">
             <AppIcon name="upload" :size="14" /> Copy & open
           </button>
-          <button type="button" class="btn gr-fill-soft gr-shine" :disabled="exporting || posting || !!ttBlocked" @click="postToTikTok">
+          <button type="button" class="btn gr-fill-soft" :disabled="exporting || posting || !!ttBlocked" @click="postToTikTok">
             <PlatformIcon id="tiktok" :size="18" /> {{ posting ? 'Sending…' : ttMode === 'draft' ? 'Send to TikTok' : 'Post to TikTok' }}
           </button>
         </template>
@@ -601,24 +601,24 @@ onUnmounted(() => {
           <button v-if="exported && exported.platform === platformId" type="button" class="btn gr-fill-muted" :disabled="posting" @click="openUpload">
             <AppIcon name="upload" :size="14" /> Copy & open
           </button>
-          <button type="button" class="btn gr-fill-soft gr-shine" :disabled="exporting || posting" @click="postToYouTube">
+          <button type="button" class="btn gr-fill-soft" :disabled="exporting || posting" @click="postToYouTube">
             <PlatformIcon id="youtube" :size="18" /> {{ posting ? 'Posting…' : `Post to ${platform.label}` }}
           </button>
         </template>
         <template v-else-if="platformId === 'discord'">
-          <button type="button" class="btn gr-fill-soft gr-shine" :disabled="exporting || posting || !webhooks.length" @click="postToDiscord">
+          <button type="button" class="btn gr-fill-soft" :disabled="exporting || posting || !webhooks.length" @click="postToDiscord">
             <AppIcon name="send" :size="14" /> {{ posting ? 'Posting…' : 'Post to Discord' }}
           </button>
         </template>
         <template v-else>
-          <button v-if="!exported || exported.platform !== platformId" type="button" class="btn gr-fill-soft gr-shine" :disabled="exporting" @click="exportClip">
+          <button v-if="!exported || exported.platform !== platformId" type="button" class="btn gr-fill-soft" :disabled="exporting" @click="exportClip">
             <AppIcon name="upload" :size="14" /> Export for {{ platform.label }}
           </button>
           <template v-else>
             <button type="button" class="btn gr-fill-muted" @click="invoke('reveal_export', { path: exported.path })">
               <AppIcon name="folder" :size="14" /> Show file
             </button>
-            <button type="button" class="btn gr-fill-soft gr-shine" @click="openUpload">
+            <button type="button" class="btn gr-fill-soft" @click="openUpload">
               <AppIcon name="upload" :size="14" /> Copy & open {{ platform.label }}
             </button>
           </template>

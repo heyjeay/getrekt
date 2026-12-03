@@ -237,7 +237,7 @@ onMounted(() => {
           >
             Reset
           </button>
-          <button type="button" class="gr-fill-soft gr-shine h-9 rounded-xl px-4 text-xs font-bold transition active:scale-95" @click="teaching = true">
+          <button type="button" class="gr-fill-soft h-9 rounded-xl px-4 text-xs font-bold transition active:scale-95" @click="teaching = true">
             {{ settings.voiceProfile ? 'Redo' : 'Set up' }}
           </button>
         </div>

@@ -652,7 +652,7 @@ onUnmounted(() => window.removeEventListener('keydown', onKey))
                 autocomplete="off"
                 class="h-9 w-28 rounded-xl border border-white/10 bg-black/40 px-3 text-xs outline-none focus:border-[rgb(var(--accent-rgb)/0.6)]"
               />
-              <button type="button" class="gr-fill-soft gr-shine h-9 rounded-xl px-4 text-xs font-bold" :disabled="lockBusy" @click="saveCode">
+              <button type="button" class="gr-fill-soft h-9 rounded-xl px-4 text-xs font-bold" :disabled="lockBusy" @click="saveCode">
                 Save
               </button>
             </div>
