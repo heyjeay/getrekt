@@ -29,30 +29,51 @@ const CELL = 7
 const DAMP = 0.94
 
 /**
- * Milliseconds per simulation step, and how often the blend between steps is painted. The front
- * moves one cell per step, so this is the ripple's speed: a 240px button is 34 cells across and
- * takes about a second to cross.
+ * How often a field is painted, and how long a simulation step lasts. The front moves one cell
+ * per step, so STEP_MS is the ripple's speed.
+ *
+ * STEP_MS has to be well above PAINT_MS, and that is the whole point of it. Each paint draws the
+ * blend between the last two steps, so several paints per step is what carries the water
+ * smoothly from one to the next. Set them equal — 30 against 33, as this first was — and the
+ * blend clamps to 1 every single frame: no interpolation at all, and the waves jump a whole cell
+ * at a time. That is what made it look broken next to the menu it came from.
  */
-const STEP_MS = 30
 const PAINT_MS = 1000 / 30
+const STEP_MS = 160
+
+/** Pressed, the water runs at this instead for FAST_MS, so the answer arrives at once. */
+const FAST_STEP_MS = 45
+const FAST_MS = 1400
+
+/** How long a field outlives the last thing that disturbed it. */
+const HOLD_MS = 2600
 
 /**
- * A wave weaker than FLOOR draws nothing, and a field with no wave above QUIET is finished.
- * QUIET sits above FLOOR on purpose: under it only a handful of cells are drawing, at an alpha
- * in the teens, so what is thrown away is a second of simulation nobody can see.
+ * Lone pixels that glow up and back down on their own, over this many paints. Most of what makes
+ * the surface look alive rather than computed, and it costs a pass over cells already being
+ * walked. Only ever on water that something is already disturbing, since a field exists at all
+ * only while that is true.
  */
-const FLOOR = 0.04
-const QUIET = 0.09
+const TWINKLE_RATE = 0.0016
+const TWINKLE_LIFE = 75
 
-/** Crest and trough, on the wordmark's hue: a lift and a deep. */
-const CREST: [number, number, number] = [255, 125, 105]
-const TROUGH: [number, number, number] = [68, 5, 3]
-const CREST_A = 155
-const TROUGH_A = 150
+/** A wave weaker than this draws nothing. */
+const FLOOR = 0.03
+
+/*
+ * Crest and trough, and the alphas, cell size, damping, step times, hold, floor and twinkle
+ * above: all of them the menu's own numbers, not ones chosen again here. Every value this was
+ * first shipped with was a little off one of them, and the difference is the whole of why it did
+ * not look like the thing it was copied from.
+ */
+const CREST: [number, number, number] = [255, 120, 80]
+const TROUGH: [number, number, number] = [70, 0, 12]
+const CREST_A = 170
+const TROUGH_A = 190
 
 /** Strength of the drop a press makes, and of the one a drag across a cell makes. */
 const PRESS = 3
-const DRAG = 0.35
+const DRAG = 0.3
 
 type Field = {
   host: HTMLElement
@@ -63,8 +84,12 @@ type Field = {
   h: number
   a: Float32Array
   b: Float32Array
+  pop: Float32Array
   stepped: number
   nextStep: number
+  stepMs: number
+  fastUntil: number
+  holdUntil: number
   cell: number
 }
 
@@ -93,8 +118,12 @@ function makeField(host: HTMLElement): Field | null {
     h,
     a: new Float32Array(w * h),
     b: new Float32Array(w * h),
+    pop: new Float32Array(w * h),
     stepped: 0,
     nextStep: 0,
+    stepMs: STEP_MS,
+    fastUntil: 0,
+    holdUntil: 0,
     cell: -1,
   }
 }
@@ -128,30 +157,43 @@ function step(f: Field, now: number): boolean {
   if (now >= f.nextStep) {
     simulate(f)
     f.stepped = now
-    f.nextStep = now + STEP_MS
+    f.stepMs = now < f.fastUntil ? FAST_STEP_MS : STEP_MS
+    f.nextStep = now + f.stepMs
   }
 
   // Between two simulation steps, so the waves travel rather than move in jumps.
-  const blend = Math.min(1, (now - f.stepped) / STEP_MS)
+  const blend = Math.min(1, (now - f.stepped) / f.stepMs)
   const newer = f.a
   const older = f.b
   const data = f.image.data
-  // The tallest wave anywhere, not the average: an average over the whole grid falls below any
-  // fixed threshold simply by the button being wide, and the field is swept away mid-ripple.
-  let peak = 0
+  const pop = f.pop
+
+  // Start a few more lone pixels glowing, somewhere.
+  let starting = f.w * f.h * TWINKLE_RATE
+  while (starting > Math.random()) {
+    const at = Math.floor(Math.random() * f.w * f.h)
+    if (pop[at] === 0) pop[at] = 1
+    starting -= 1
+  }
 
   for (let c = 0; c < f.w * f.h; c++) {
     const wave = older[c] + (newer[c] - older[c]) * blend
-    if (Math.abs(wave) > peak) peak = Math.abs(wave)
+    let glow = 0
+    if (pop[c] > 0) {
+      glow = Math.sin((pop[c] / TWINKLE_LIFE) * Math.PI) * 0.6
+      pop[c] = pop[c] >= TWINKLE_LIFE ? 0 : pop[c] + 1
+    }
     const p = c * 4
-    if (wave >= 0) {
-      const light = Math.min(1, wave)
+    // Whichever of the two is stronger wins the cell, so a twinkle can lift a shallow trough
+    // without ever brightening a deep one.
+    const light = Math.min(1, Math.max(0, wave) + glow)
+    const dark = Math.min(1, Math.max(0, -wave))
+    if (light >= dark) {
       data[p] = CREST[0]
       data[p + 1] = CREST[1]
       data[p + 2] = CREST[2]
       data[p + 3] = light < FLOOR ? 0 : light * CREST_A
     } else {
-      const dark = Math.min(1, -wave)
       data[p] = TROUGH[0]
       data[p + 1] = TROUGH[1]
       data[p + 2] = TROUGH[2]
@@ -160,7 +202,10 @@ function step(f: Field, now: number): boolean {
   }
 
   f.ctx.putImageData(f.image, 0, 0)
-  return peak > QUIET
+  // Held for a fixed time rather than until the water reads as still. A wave field passes through
+  // near-zero every time it inverts, so asking "is anything still moving" catches it flat and
+  // throws the ripple away in the middle of itself.
+  return now < f.holdUntil
 }
 
 function loop(now: number) {
@@ -223,6 +268,9 @@ function press(event: PointerEvent) {
   const host = hostOf(event)
   if (!host) return
 
+  // The same clock the frame loop runs on, rather than the event's own.
+  const now = performance.now()
+
   // A second press goes into the water already there rather than starting a new canvas.
   let f = fields.get(host)
   if (!f) {
@@ -239,7 +287,10 @@ function press(event: PointerEvent) {
   const at = cellUnder(f, event)
   if (!at) return
   drop(f, at.x, at.y, PRESS)
+  // Answer the press on the next frame, at the faster speed, and keep the water for a while.
   f.nextStep = 0
+  f.fastUntil = now + FAST_MS
+  f.holdUntil = now + HOLD_MS
   start()
   log('ripple at cell', at.x, at.y, 'of', f.w, 'x', f.h)
 }
@@ -256,6 +307,9 @@ function hover(event: PointerEvent) {
   if (calmer.matches) return
   const host = hostOf(event)
   if (!host) return
+
+  // The same clock the frame loop runs on, rather than the event's own.
+  const now = performance.now()
 
   let f = fields.get(host)
   if (!f) {
@@ -274,6 +328,9 @@ function hover(event: PointerEvent) {
   if (cell === f.cell) return
   f.cell = cell
   drop(f, at.x, at.y, DRAG)
+  // Hover keeps the water alive while the cursor is over it, but never speeds it up: the slow
+  // step is what makes a wake look like water rather than static.
+  f.holdUntil = now + HOLD_MS
   start()
 }
 
