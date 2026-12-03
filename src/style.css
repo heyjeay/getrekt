@@ -212,6 +212,98 @@
     linear-gradient(168deg, rgb(var(--accent-warm-rgb)) 0%, rgb(var(--accent-rgb)) 42%, rgb(var(--accent-deep-rgb)) 100%);
 }
 
+/*
+ * The press ripple. Rings spread from the point pressed and fade as they travel — one element,
+ * animating transform and opacity, so it rides the compositor and never reaches layout.
+ *
+ * The wrapper is what clips, not the button: putting overflow on the button itself would cut off
+ * anything it is meant to overflow, and these carry icons, badges and a sliding label.
+ */
+.gr-fill-soft,
+.gr-fill-muted {
+  position: relative;
+}
+
+.gr-ripple {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  border-radius: inherit;
+  pointer-events: none;
+}
+
+/*
+ * A wavefront, not a spreading disc. Three rings sit in the outer third and the whole thing
+ * scales up, so they travel outward together over water that is already calm behind them. The
+ * leading ring is the strongest and each one behind it is weaker, which is the shape of the
+ * decay in the sketch this came from — there amplitude is highest at the front and falls away
+ * through the trail.
+ *
+ * A repeating gradient was the first try and reads as a bullseye: the ring count stays fixed
+ * however far it has travelled, so the button fills with rings instead of being crossed by them.
+ */
+.gr-ripple > span {
+  position: absolute;
+  border-radius: 50%;
+  transform: translate(-50%, -50%) scale(0.08);
+  background: radial-gradient(
+    circle,
+    rgba(255, 255, 255, 0) 50%,
+    rgba(255, 255, 255, 0.1) 60%,
+    rgba(255, 255, 255, 0) 68%,
+    rgba(255, 255, 255, 0.18) 80%,
+    rgba(255, 255, 255, 0) 87%,
+    rgba(255, 255, 255, 0.32) 95%,
+    rgba(255, 255, 255, 0) 100%
+  );
+  /*
+   * Two animations, because the front and its strength do different things. The sketch moves the
+   * front at a constant speed and decays amplitude on its own clock; easing the travel instead
+   * spends most of the distance in the first third and the ripple has left the button before it
+   * is bright enough to see.
+   */
+  animation:
+    gr-ripple-travel 620ms linear forwards,
+    gr-ripple-fade 620ms linear forwards;
+  will-change: transform, opacity;
+}
+
+/* Constant speed, out to the far corner. */
+@keyframes gr-ripple-travel {
+  from {
+    transform: translate(-50%, -50%) scale(0.08);
+  }
+  to {
+    transform: translate(-50%, -50%) scale(1);
+  }
+}
+
+/* Struck, then decaying — the stops trace an exponential rather than a straight line. */
+@keyframes gr-ripple-fade {
+  0% {
+    opacity: 0;
+  }
+  10% {
+    opacity: 0.85;
+  }
+  40% {
+    opacity: 0.5;
+  }
+  70% {
+    opacity: 0.2;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+
+/* Asked for less movement, this is the first thing to go: it says nothing the press does not. */
+@media (prefers-reduced-motion: reduce) {
+  .gr-ripple {
+    display: none;
+  }
+}
+
 .gr-fill-muted {
   background:
     radial-gradient(120% 100% at 10% 0%, rgba(255, 255, 255, 0.07) 0%, rgba(255, 255, 255, 0) 60%),

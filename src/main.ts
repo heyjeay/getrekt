@@ -4,6 +4,7 @@ import App from './App.vue'
 import { router, routeForWindow } from './router'
 import { log } from './config'
 import { appLog, captureErrors } from './logger'
+import { installRipples } from './ripple'
 import './style.css'
 
 async function boot() {
@@ -13,6 +14,7 @@ async function boot() {
   if (label !== 'main') document.documentElement.classList.add('overlay')
   log('booting window', label, '->', start)
   captureErrors(label)
+  installRipples()
 
   const app = createApp(App).use(router)
   app.config.errorHandler = (error, _instance, info) => {
