@@ -655,6 +655,9 @@ impl ReplayService {
         let app = app.clone();
         let _ = std::thread::Builder::new().name("replay-watcher".into()).spawn(move || loop {
             app.state::<ReplayService>().reconcile(&app);
+            // The voice command only has something to do while the buffer is up, so it follows it
+            // on the same tick — after reconcile, which is what notices a game opening or closing.
+            app.state::<crate::voice::VoiceService>().apply(&app);
             match wake_rx.recv_timeout(WATCH_EVERY) {
                 Ok(()) | Err(RecvTimeoutError::Timeout) => {}
                 Err(RecvTimeoutError::Disconnected) => break,

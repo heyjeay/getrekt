@@ -175,6 +175,9 @@ pub struct VoiceService {
     status: Mutex<Option<VoiceStatus>>,
     last_trigger: AtomicU64,
     training: Mutex<Option<Training>>,
+    /// The last reason given for not listening. `apply` runs on every watcher tick now, so the
+    /// explanation is written when it changes rather than every five seconds forever.
+    quiet_note: Mutex<Option<&'static str>>,
 }
 
 fn now_ms() -> u64 {
@@ -198,38 +201,73 @@ impl VoiceService {
         let _ = app.emit(STATUS_EVENT, status);
     }
 
-    /// Starts or stops listening to match the setting.
+    /// Starts or stops listening to match the setting, and whether there is anything to clip.
+    ///
+    /// Listening is not passive: a microphone held open, and at the first words anyone says a
+    /// 74 MB model loaded and inference run on up to eight threads for every burst of speech —
+    /// yours, a flatmate's, whatever is on the telly. "Clip that" reclips the buffer, so with no
+    /// buffer running there is nothing it could do: `autopost::reclip` fails at
+    /// `ReplayService::save` either way. So it follows the buffer, which already waits for a game
+    /// and obeys the master switch. Training is the exception, because that is somebody sitting
+    /// in Settings teaching it their voice on purpose.
     pub fn apply(&self, app: &AppHandle) {
         let enabled = app.state::<SettingsStore>().get(app).voice_clip;
         let model = captions::installed_model(app, "voice");
+        let clippable = app.state::<crate::replay::ReplayService>().status().running;
+        let wanted = enabled && model.is_some() && (clippable || self.is_training());
         let running = self.stop.lock().unwrap().is_some();
-        if enabled && model.is_some() && !running {
+        if wanted && !running {
             self.use_profile_threshold(app);
             let stop = Arc::new(AtomicBool::new(false));
             *self.stop.lock().unwrap() = Some(stop.clone());
             start_listener(app.clone(), model.unwrap(), stop);
+            // Forget the last reason, so if it goes quiet again that reason is written afresh.
+            *self.quiet_note.lock().unwrap_or_else(|e| e.into_inner()) = None;
             self.publish(app, |s| {
                 s.listening = true;
                 s.model_installed = true;
                 s.error = None;
             });
-        } else if (!enabled || model.is_none()) && running && !self.is_training() {
+        } else if !wanted && running && !self.is_training() {
             if let Some(stop) = self.stop.lock().unwrap().take() {
                 stop.store(true, Ordering::SeqCst);
             }
-            crate::logs::info("voice command turned off");
+            crate::logs::info(match enabled && model.is_some() {
+                true => "voice command stopped: nothing to clip",
+                false => "voice command turned off",
+            });
             self.publish(app, |s| {
                 s.listening = false;
                 s.model_installed = model.is_some();
             });
         } else {
             // Say why nothing is listening: a log with no "listening on" line otherwise looks like
-            // the voice command is broken when it was simply never switched on.
-            if enabled && model.is_none() {
-                crate::logs::warn("voice command is on but its model isn't installed, so nothing is listening");
-            } else if !enabled && !running {
-                crate::logs::info("voice command is off");
+            // the voice command is broken when it was simply never switched on. Once per reason,
+            // not once per tick.
+            let note = if enabled && model.is_none() {
+                Some("voice command is on but its model isn't installed, so nothing is listening")
+            } else if !enabled {
+                Some("voice command is off")
+            } else if !clippable {
+                Some("voice command is waiting for something to clip")
+            } else {
+                None
+            };
+            let mut last = self.quiet_note.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(note) = note {
+                if *last != Some(note) {
+                    // A missing model is the only one of these that is a fault rather than a
+                    // state, so it keeps the louder level it always had.
+                    match enabled && model.is_none() {
+                        true => crate::logs::warn(note),
+                        false => crate::logs::info(note),
+                    }
+                    *last = Some(note);
+                }
+            } else {
+                *last = None;
             }
+            drop(last);
             self.publish(app, |s| s.model_installed = model.is_some());
         }
     }
