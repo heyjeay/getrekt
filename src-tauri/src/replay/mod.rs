@@ -44,17 +44,28 @@ pub const STATUS_EVENT: &str = "replay://status";
 pub const SAVED_EVENT: &str = "replay://saved";
 
 const TICKS_PER_SECOND: i64 = 10_000_000;
-/// Segment length. The encoder emits a keyframe about every second, so a saved clip lands within
-/// ~1s of the chosen length regardless; longer segments just mean fewer encoder swaps.
-///
-/// Fifteen rather than five, because every swap builds a whole hardware H.264 encoder and for the
-/// lead below there are two alive at once. At five seconds that was twelve builds a minute for as
-/// long as the buffer ran. The cost: a crash loses up to 15s of the newest segment rather than 5s,
-/// and the buffer holds one segment beyond the replay length, so ~45s on disk for a 30s Reclip
-/// instead of ~35s. Saves get quicker — fewer files to join.
-const SEGMENT_TICKS: i64 = 15 * TICKS_PER_SECOND;
+/// Shortest and longest a segment may be. See `segment_ticks`.
+const MIN_SEGMENT_SECONDS: i64 = 5;
+const MAX_SEGMENT_SECONDS: i64 = 15;
 /// Ask for the next encoder this long before the swap; building one takes a moment.
 const PREPARE_LEAD_TICKS: i64 = 3 * TICKS_PER_SECOND / 2;
+
+/// How long one segment runs, for a Reclip window of `keep_seconds`.
+///
+/// Every swap builds a whole hardware H.264 encoder, and for the lead above two are alive at once,
+/// so the swap is what the idle buffer actually costs in memory: at a five-second segment it spent
+/// nearly a third of its life holding two encoders, sawing commit every few seconds for as long as
+/// the app was open. Longer segments spend less of their life there — a 1.5s lead is 10% of fifteen
+/// seconds against 30% of five.
+///
+/// They cost disk instead, because the buffer keeps one segment beyond the window so a save is
+/// never short. A segment is therefore never longer than a third of the window: the disk overhead
+/// stays around a third whatever length is chosen, rather than tripling a buffer somebody set to
+/// fifteen seconds precisely to keep it small. The encoder emits a keyframe about every second, so
+/// the saved clip lands within ~1s of the chosen length either way.
+fn segment_ticks(keep_seconds: u32) -> i64 {
+    (keep_seconds as i64 / 3).clamp(MIN_SEGMENT_SECONDS, MAX_SEGMENT_SECONDS) * TICKS_PER_SECOND
+}
 /// How often the watcher re-checks settings and which game Auto should follow.
 const WATCH_EVERY: Duration = Duration::from_secs(5);
 const SAVE_WAIT: Duration = Duration::from_secs(8);
@@ -116,6 +127,9 @@ struct Prepared {
 struct Buffer {
     dir: PathBuf,
     keep_ticks: AtomicI64,
+    /// Read by the capture callback at each frame, so changing the Reclip length in Settings
+    /// re-sizes segments without dropping the buffer.
+    segment_ticks: AtomicI64,
     segments: Mutex<VecDeque<Segment>>,
     /// Highest segment sequence number the finisher has finalised, for `save` to wait on.
     finished: (Mutex<u64>, Condvar),
@@ -289,13 +303,14 @@ impl ReplayCapture {
             ts - *live.first_ts.get_or_insert(ts)
         };
 
-        if !self.preparing && elapsed >= SEGMENT_TICKS - PREPARE_LEAD_TICKS {
+        let segment = self.flags.buffer.segment_ticks.load(Ordering::Relaxed);
+        if !self.preparing && elapsed >= segment - PREPARE_LEAD_TICKS {
             let seq = self.flags.buffer.next_seq.fetch_add(1, Ordering::SeqCst);
             let _ = self.flags.prepare_tx.send((spec, seq, self.flags.buffer.segment_path(seq)));
             self.preparing = true;
         }
 
-        if elapsed >= SEGMENT_TICKS {
+        if elapsed >= segment {
             match self.flags.prepared_rx.try_recv() {
                 Ok(Ok(next)) => {
                     self.retire_live();
@@ -373,6 +388,7 @@ fn start(app: &AppHandle, settings: &AppSettings) -> Result<Running, String> {
     let buffer = Arc::new(Buffer {
         dir,
         keep_ticks: AtomicI64::new(settings.replay_seconds as i64 * TICKS_PER_SECOND),
+        segment_ticks: AtomicI64::new(segment_ticks(settings.replay_seconds)),
         segments: Mutex::default(),
         finished: (Mutex::new(0), Condvar::new()),
         next_seq: AtomicU64::new(1),
@@ -694,6 +710,7 @@ impl ReplayService {
             match running.as_ref() {
                 Some(r) => {
                     r.buffer.keep_ticks.store(settings.replay_seconds as i64 * TICKS_PER_SECOND, Ordering::Relaxed);
+                    r.buffer.segment_ticks.store(segment_ticks(settings.replay_seconds), Ordering::Relaxed);
                     r.buffer.prune();
                     r.signature != wanted || r.buffer.closed.load(Ordering::SeqCst) || r.control.is_finished()
                 }
@@ -911,6 +928,7 @@ mod tests {
         let buffer = Arc::new(Buffer {
             dir: dir.clone(),
             keep_ticks: AtomicI64::new(30 * TICKS_PER_SECOND),
+            segment_ticks: AtomicI64::new(segment_ticks(30)),
             segments: Mutex::default(),
             finished: (Mutex::new(0), Condvar::new()),
             next_seq: AtomicU64::new(1),
@@ -970,6 +988,25 @@ mod tests {
         buffer.release();
         assert!(files(&buffer) < 12, "pruned as soon as the save lets go");
         let _ = std::fs::remove_dir_all(&buffer.dir);
+    }
+
+    /// Segments stay short enough that the one kept beyond the window isn't most of the buffer,
+    /// and long enough that the encoder isn't rebuilt every few seconds.
+    #[test]
+    fn a_segment_is_never_more_than_a_third_of_the_window() {
+        for seconds in settings::REPLAY_LENGTHS {
+            let segment = segment_ticks(seconds) / TICKS_PER_SECOND;
+            assert!(
+                segment >= MIN_SEGMENT_SECONDS && segment <= MAX_SEGMENT_SECONDS,
+                "{seconds}s window gave a {segment}s segment"
+            );
+            // The buffer keeps one segment past the window, so this bounds the disk overhead.
+            let longest = seconds as i64 + segment;
+            assert!(longest <= seconds as i64 * 2, "a {seconds}s Reclip would hold {longest}s on disk");
+        }
+        assert_eq!(segment_ticks(15) / TICKS_PER_SECOND, MIN_SEGMENT_SECONDS, "the shortest window takes the floor");
+        assert_eq!(segment_ticks(30) / TICKS_PER_SECOND, 10, "the default splits into three");
+        assert_eq!(segment_ticks(300) / TICKS_PER_SECOND, MAX_SEGMENT_SECONDS, "and a long one is capped");
     }
 
     /// The rule that keeps GetRekt from encoding a desktop nobody asked it to.

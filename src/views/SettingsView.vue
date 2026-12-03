@@ -35,8 +35,10 @@ const replayDisk = computed(() => {
   const r = replay.value
   if (!r?.running || r.bufferedMs < 4000 || !r.diskBytes) return null
   const perSecond = r.diskBytes / (r.bufferedMs / 1000)
-  // One extra segment is kept so a saved clip is never short.
-  return formatBytes(perSecond * (settings.value.replaySeconds + 5))
+  // One segment is kept beyond the window so a saved clip is never short. Mirrors `segment_ticks`
+  // in src-tauri/src/replay/mod.rs: a third of the window, between 5s and 15s.
+  const segment = Math.min(Math.max(Math.floor(settings.value.replaySeconds / 3), 5), 15)
+  return formatBytes(perSecond * (settings.value.replaySeconds + segment))
 })
 
 interface OutputDevice {
