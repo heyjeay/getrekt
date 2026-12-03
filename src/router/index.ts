@@ -13,7 +13,6 @@ export const router = createRouter({
         { path: '', name: 'library', component: () => import('@/views/LibraryView.vue') },
         { path: 'clip/:id', name: 'clip', component: () => import('@/views/ClipView.vue'), props: true },
         { path: 'clip/:id/edit', name: 'edit', component: () => import('@/views/EditorView.vue'), props: true },
-        { path: 'feed', name: 'feed', component: () => import('@/views/FeedView.vue') },
         { path: 'settings', name: 'settings', component: () => import('@/views/SettingsView.vue') },
       ],
     },
@@ -21,8 +20,8 @@ export const router = createRouter({
   ],
 })
 
-/** The three tabs along the top. A clip or the editor isn't somewhere to reopen on. */
-const PAGES = ['library', 'feed', 'settings']
+/** The two tabs along the top. A clip or the editor isn't somewhere to reopen on. */
+const PAGES = ['library', 'settings']
 
 /**
  * Opens on the page it was last closed on, decided before anything renders. Doing this from a

@@ -21,8 +21,6 @@ const END_MP3: &[u8] = include_bytes!("../sounds/record_end.mp3");
 const RECLIP_MP3: &[u8] = include_bytes!("../sounds/reclipped.mp3");
 const UPDATE_MP3: &[u8] = include_bytes!("../sounds/update.mp3");
 const SHOT_MP3: &[u8] = include_bytes!("../sounds/camera.mp3");
-const FRIEND_ON_MP3: &[u8] = include_bytes!("../sounds/friend_online.mp3");
-const FRIEND_OFF_MP3: &[u8] = include_bytes!("../sounds/friend_offline.mp3");
 
 /// Playback volume for every chime. PlaySound has no volume control, so samples are scaled at decode.
 const VOLUME: f32 = 0.10;
@@ -42,18 +40,6 @@ pub enum Sound {
     Update,
     /// A screenshot was taken: a camera shutter.
     Shot,
-    /// A friend's PC came up.
-    FriendOn,
-    /// A friend's PC went away.
-    FriendOff,
-}
-
-impl Sound {
-    /// Friends coming and going have their own switch: they're the only chimes that happen while
-    /// you're doing nothing, so they're the ones somebody might want quiet on their own.
-    fn is_friend(self) -> bool {
-        matches!(self, Sound::FriendOn | Sound::FriendOff)
-    }
 }
 
 static START_WAV: OnceLock<Option<Vec<u8>>> = OnceLock::new();
@@ -61,8 +47,6 @@ static END_WAV: OnceLock<Option<Vec<u8>>> = OnceLock::new();
 static RECLIP_WAV: OnceLock<Option<Vec<u8>>> = OnceLock::new();
 static UPDATE_WAV: OnceLock<Option<Vec<u8>>> = OnceLock::new();
 static SHOT_WAV: OnceLock<Option<Vec<u8>>> = OnceLock::new();
-static FRIEND_ON_WAV: OnceLock<Option<Vec<u8>>> = OnceLock::new();
-static FRIEND_OFF_WAV: OnceLock<Option<Vec<u8>>> = OnceLock::new();
 
 fn decode(mp3: &'static [u8]) -> Result<Vec<u8>, BoxError> {
     // Media Foundation needs COM; run on a short-lived MTA thread so callers can be anywhere.
@@ -153,8 +137,6 @@ fn cached(sound: Sound) -> Option<&'static [u8]> {
         Sound::Reclip => (&RECLIP_WAV, RECLIP_MP3),
         Sound::Update => (&UPDATE_WAV, UPDATE_MP3),
         Sound::Shot => (&SHOT_WAV, SHOT_MP3),
-        Sound::FriendOn => (&FRIEND_ON_WAV, FRIEND_ON_MP3),
-        Sound::FriendOff => (&FRIEND_OFF_WAV, FRIEND_OFF_MP3),
     };
     cell.get_or_init(|| {
         decode(mp3)
@@ -172,16 +154,12 @@ pub fn preload() {
         cached(Sound::Reclip);
         cached(Sound::Update);
         cached(Sound::Shot);
-        cached(Sound::FriendOn);
-        cached(Sound::FriendOff);
     });
 }
 
-/// Whether a chime will actually play. Friends coming and going have a switch of their own on
-/// top of the master one, so they can be quiet without silencing the recording chimes.
-pub fn enabled(app: &AppHandle, sound: Sound) -> bool {
-    let settings = app.state::<SettingsStore>().get(app);
-    settings.sound_effects && (!sound.is_friend() || settings.friend_sounds)
+/// Whether a chime will actually play.
+pub fn enabled(app: &AppHandle, _sound: Sound) -> bool {
+    app.state::<SettingsStore>().get(app).sound_effects
 }
 
 pub fn play(app: &AppHandle, sound: Sound) {

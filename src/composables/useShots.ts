@@ -16,13 +16,9 @@ export interface ShotFile {
   takenAt: number
   /** Starred, the same as a clip. */
   starred: boolean
-  /** In your feed, where friends can see it. */
-  posted: boolean
-  /** What friends' GetRekts ask for this one by. */
-  shareId: string
-  /** What it's called in the feed. Empty until something is typed; the app's name stands in. */
+  /** What it's called. Empty until something is typed; the app's name stands in. */
   title: string
-  /** The line under it in the feed. Empty unless something was written. */
+  /** The line under it in the viewer. Empty unless something was written. */
   caption: string
 }
 
@@ -62,18 +58,12 @@ export function useShots() {
       shots.value = shots.value.filter((s) => s.path !== shot.path)
     },
     take: (kind: 'source' | 'region' | 'screen') => invoke('take_screenshot', { kind }),
-    /** Names a screenshot and writes the line under it, for the feed. */
+    /** Names a screenshot and writes the line under it. */
     async describe(shot: ShotFile, title: string, caption: string) {
       await invoke('describe_screenshot', { path: shot.path, title, caption })
       const mine = shots.value.find((s) => s.path === shot.path)
       // Trimmed and capped on the way in, so read back what was actually kept.
       if (mine) Object.assign(mine, { title: title.trim().slice(0, 80), caption: caption.trim().slice(0, 300) })
-    },
-    /** Puts a screenshot in your feed, next to your clips, or takes it back out. */
-    async post(shot: ShotFile, on: boolean) {
-      await invoke('post_screenshot', { path: shot.path, on })
-      const mine = shots.value.find((s) => s.path === shot.path)
-      if (mine) mine.posted = on
     },
     async star(shot: ShotFile, on: boolean) {
       await invoke('star_screenshot', { path: shot.path, on })

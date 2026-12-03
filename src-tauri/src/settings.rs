@@ -108,18 +108,6 @@ pub const CHANGED_EVENT: &str = "settings://changed";
 /// Bumped when a settings default changes in a way existing files should adopt.
 const SETTINGS_VERSION: u32 = 2;
 
-/// Someone whose posted clips show up in your Feed, streamed straight from their PC.
-#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
-pub struct Friend {
-    /// Their GetRekt install id, so re-adding the same person replaces rather than duplicates.
-    pub id: String,
-    pub name: String,
-    /// e.g. `http://203.0.113.7:47800`
-    pub base_url: String,
-    pub key: String,
-}
-
 /// What the plain screenshot key takes a picture of.
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -197,16 +185,8 @@ pub struct AppSettings {
     #[serde(default)]
     pub invert_scroll: bool,
     pub sound_effects: bool,
-    /// Chime when a friend's PC comes up or goes away. Follows Sound effects, and can be turned
-    /// off on its own: it's the only chime that happens while you're not doing anything.
-    #[serde(default = "yes")]
-    pub friend_sounds: bool,
     /// Show what you're clipping on your Discord profile (Rich Presence).
     pub discord_presence: bool,
-    /// Let friends see the game you're playing in their friends list. Games only, the same rule
-    /// the Discord status follows: other windows are never named.
-    #[serde(default = "yes")]
-    pub share_activity: bool,
     /// Launch with Windows, straight to the tray, so Reclip is ready without opening anything.
     pub start_with_windows: bool,
     // Instant replay
@@ -216,34 +196,6 @@ pub struct AppSettings {
     /// See SETTINGS_VERSION. Field-level default (0) so files written before it existed migrate.
     #[serde(default)]
     pub version: u32,
-    // P2P sharing
-    /// Serve posted clips to other people. Off: the server only listens on 127.0.0.1 for this app.
-    pub sharing_enabled: bool,
-    pub share_port: u16,
-    /// Fall back to a Cloudflare quick tunnel when the router won't open a port, so an invite link
-    /// works for everyone without anyone touching router settings. Nothing runs with sharing off.
-    #[serde(default = "yes")]
-    pub tunnel_enabled: bool,
-    /// Secret carried in every invite link. Resetting it revokes all existing links.
-    pub share_key: String,
-    /// Stable id for this install; how replies know which are yours.
-    pub client_id: String,
-    /// Proves to the phonebook that this PC owns its entry. Never shown, never shared.
-    #[serde(default)]
-    pub phonebook_secret: String,
-    /// This PC's own key for sealed mail. The public half goes in the directory; this half never
-    /// leaves the machine, and without it nothing left in our mailbox can be read.
-    #[serde(default)]
-    pub mail_key: String,
-    /// What this PC goes by to friends, like "jeay#01". Claimed once, then kept.
-    #[serde(default)]
-    pub handle: String,
-    /// The code that moves that name to another PC. Kept so it can be read off the screen at any
-    /// time; the directory only ever holds a hash of it.
-    #[serde(default)]
-    pub handle_recovery: String,
-    pub display_name: String,
-    pub friends: Vec<Friend>,
     /// Discord channels clips can be posted to.
     pub discord_webhooks: Vec<DiscordWebhook>,
     /// Where screenshots are saved. `None` means `Pictures\GetRekt`.
@@ -321,24 +273,11 @@ impl Default for AppSettings {
             show_island: true,
             invert_scroll: false,
             sound_effects: true,
-            friend_sounds: true,
             discord_presence: true,
-            share_activity: true,
             start_with_windows: true,
             replay_enabled: true,
             replay_seconds: 30,
             version: SETTINGS_VERSION,
-            sharing_enabled: false,
-            share_port: 47800,
-            tunnel_enabled: true,
-            share_key: String::new(),
-            client_id: String::new(),
-            phonebook_secret: String::new(),
-            mail_key: String::new(),
-            handle: String::new(),
-            handle_recovery: String::new(),
-            display_name: String::new(),
-            friends: Vec::new(),
             discord_webhooks: Vec::new(),
             screenshot_dir: None,
             screenshot_copy: true,
@@ -387,46 +326,14 @@ impl AppSettings {
         if self.output_dir.as_deref().is_some_and(|d| d.trim().is_empty()) {
             self.output_dir = None;
         }
-        if self.share_port < 1024 {
-            self.share_port = 47800;
-        }
-        if self.share_key.len() < 24 {
-            self.share_key = new_key();
-        }
-        if self.client_id.is_empty() {
-            self.client_id = uuid::Uuid::new_v4().to_string();
-        }
-        if self.mail_key.len() != 64 {
-            self.mail_key = crate::share::mail::new_secret().unwrap_or_default();
-        }
-        if self.phonebook_secret.len() < 24 {
-            self.phonebook_secret = new_key();
-        }
-        self.display_name = self.display_name.trim().chars().take(40).collect();
-        if self.display_name.is_empty() {
-            self.display_name = std::env::var("USERNAME").unwrap_or_else(|_| "GetRekt user".into());
-        }
-        self.friends.retain(|f| !f.base_url.is_empty() && !f.key.is_empty());
-        self.friends.dedup_by(|a, b| a.id == b.id);
         self
     }
-}
-
-/// 32 hex chars from two v4 UUIDs' randomness: unguessable, and safe to paste in a URL.
-pub fn new_key() -> String {
-    let a = uuid::Uuid::new_v4().simple().to_string();
-    let b = uuid::Uuid::new_v4().simple().to_string();
-    format!("{}{}", &a[..16], &b[..16])
 }
 
 impl AppSettings {
     fn needs_first_save(&self, loaded: &Option<AppSettings>) -> bool {
         loaded.as_ref().is_none_or(|l| {
-            l.share_key != self.share_key
-                || l.client_id != self.client_id
-                || l.phonebook_secret != self.phonebook_secret
-                || l.mail_key != self.mail_key
-                || l.app_audio_migrated != self.app_audio_migrated
+            l.app_audio_migrated != self.app_audio_migrated
                 || l.thumbs_repaired != self.thumbs_repaired
                 || l.version != self.version
         })

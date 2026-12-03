@@ -11,8 +11,6 @@ import HotkeyInput from '@/components/HotkeyInput.vue'
 import ScreenshotSettings from '@/components/ScreenshotSettings.vue'
 import AdminNotice from '@/components/AdminNotice.vue'
 import { useLock } from '@/composables/useLock'
-import { useFriendRequests } from '@/composables/useFriendRequests'
-import SharingSettings from '@/components/SharingSettings.vue'
 import SocialSettings from '@/components/SocialSettings.vue'
 import SelectMenu from '@/components/SelectMenu.vue'
 import { defaultHotkeys, useSettings, type AppSettings, type Hotkeys } from '@/composables/useSettings'
@@ -133,7 +131,6 @@ const sections: Section[] = [
   { id: 'hotkeys', title: 'Hotkeys', icon: 'keyboard', keywords: 'keys shortcuts keyboard bind' },
   { id: 'shots', title: 'Screenshots', icon: 'image', keywords: 'screenshot print screen prtsc capture image png clipboard area region snip' },
   { id: 'social', title: 'Social', icon: 'send', keywords: 'discord post webhook channel voice command clip that mic tiktok youtube shorts reels' },
-  { id: 'sharing', title: 'Sharing', icon: 'users', keywords: 'friends feed peer' },
   { id: 'storage', title: 'Storage', icon: 'folder', keywords: 'folder disk space location leftover files recycle' },
   { id: 'locked', title: 'Locked folders', icon: 'folder', keywords: 'lock locked hide hidden code pin private secret password folder' },
   { id: 'general', title: 'General', icon: 'sliders', keywords: 'island sound effects startup windows boot tray discord status rich presence rpc minimize scrolling' },
@@ -141,41 +138,6 @@ const sections: Section[] = [
   { id: 'support', title: 'Support', icon: 'comment', keywords: 'help logs log bug report problem crash export discord' },
 ]
 const sectionIds = new Set(sections.map((s) => s.id))
-
-/** The name friends add you by, and the code that moves it to another PC. */
-const names = useFriendRequests()
-const showCode = ref(false)
-const movingName = ref('')
-const movingCode = ref('')
-const nameError = ref('')
-const nameBusy = ref(false)
-const codeCopied = ref(false)
-
-async function copyName() {
-  await navigator.clipboard.writeText(names.myHandle.value).catch(() => {})
-}
-
-async function copyCode() {
-  await navigator.clipboard.writeText(names.recovery.value).catch(() => {})
-  codeCopied.value = true
-  window.setTimeout(() => (codeCopied.value = false), 1600)
-}
-
-async function moveName() {
-  nameBusy.value = true
-  nameError.value = ''
-  try {
-    await names.recoverName(movingName.value, movingCode.value)
-    movingName.value = ''
-    movingCode.value = ''
-  } catch (e) {
-    nameError.value = String(e)
-  } finally {
-    nameBusy.value = false
-  }
-}
-
-onMounted(names.loadHandle)
 
 /** Folders kept out of sight behind a code. */
 const lock = useLock()
@@ -217,8 +179,8 @@ const query = ref('')
 const matches = ref<Set<string> | null>(null)
 
 /**
- * The section in the URL (so deep links like "Turn on sharing" land on it), else the one that was
- * open last time, else Reclip.
+ * The section in the URL (so a deep link lands on it), else the one that was open last time,
+ * else Reclip.
  */
 const active = computed(() => {
   const id = route.hash.slice(1)
@@ -254,7 +216,7 @@ function applySearch() {
     const whole = words.length > 0 && (hits(meta.title) || (!rowHits.some(Boolean) && hits(meta.keywords)))
     rows.forEach((row, i) => (row.hidden = words.length > 0 && !rowHits[i] && !whole))
     let any = whole || rowHits.some(Boolean)
-    // Sections built from their own components (Social, Sharing) match as a whole.
+    // Sections built from their own component (Social) match as a whole.
     if (words.length && !any && hits(section.textContent ?? '')) any = true
     if (any) found.add(meta.id)
   }
@@ -600,8 +562,6 @@ onUnmounted(() => window.removeEventListener('keydown', onKey))
 
         <SocialSettings v-show="shown('social')" id="social" data-section="social" class="pane" />
 
-        <SharingSettings v-show="shown('sharing')" id="sharing" data-section="sharing" class="pane" />
-
         <!-- Storage -->
         <section v-show="shown('storage')" id="storage" data-section="storage" class="pane gr-card rounded-3xl p-4 sm:p-6">
           <h2 class="section-title"><AppIcon name="folder" :size="15" /> Storage</h2>
@@ -649,80 +609,6 @@ onUnmounted(() => window.removeEventListener('keydown', onKey))
         </section>
 
         <!-- General -->
-        <!-- The name friends add you by -->
-        <section v-show="shown('sharing')" id="yourname" data-section="yourname" class="pane gr-card rounded-3xl p-4 sm:p-6">
-          <h2 class="section-title"><AppIcon name="users" :size="15" /> Your name</h2>
-          <p class="mb-3 text-xs text-stone-500">
-            What friends type to add you. The first person to take a name gets #01, the next #02, and so on.
-          </p>
-
-          <div class="row">
-            <div class="row-text">
-              <p class="row-title">You're <span class="text-[rgb(var(--accent-tint-rgb))]">{{ names.myHandle.value || '…' }}</span></p>
-              <p class="row-hint">Give this to a friend and they can send you a request from their GetRekt.</p>
-            </div>
-            <button
-              type="button"
-              class="gr-fill-muted h-9 shrink-0 rounded-xl px-4 text-xs font-bold"
-              @click="copyName"
-            >
-              Copy
-            </button>
-          </div>
-
-          <div class="row !items-stretch sm:!items-center">
-            <div class="row-text">
-              <p class="row-title">Recovery code</p>
-              <p class="row-hint">
-                Keep this somewhere safe. It's the only way to take your name with you to another PC — nothing is tied to an email,
-                so if it's lost the name stays on this machine until it expires.
-              </p>
-            </div>
-            <div class="flex shrink-0 items-center gap-2">
-              <code class="rounded-xl bg-black/40 px-3 py-2 font-mono text-xs tracking-wider select-all">
-                {{ showCode ? names.recovery.value || 'none yet' : '••••-••••-••••-••••' }}
-              </code>
-              <button type="button" class="gr-fill-muted h-9 rounded-xl px-3 text-xs font-bold" @click="showCode = !showCode">
-                {{ showCode ? 'Hide' : 'Show' }}
-              </button>
-              <button type="button" class="gr-fill-muted h-9 rounded-xl px-3 text-xs font-bold" :disabled="!names.recovery.value" @click="copyCode">
-                {{ codeCopied ? 'Copied' : 'Copy' }}
-              </button>
-            </div>
-          </div>
-
-          <div class="row !items-stretch sm:!items-center">
-            <div class="row-text">
-              <p class="row-title">Moving from another PC?</p>
-              <p class="row-hint">Type the name you had and its recovery code, and it comes over to this one.</p>
-            </div>
-            <div class="flex shrink-0 flex-wrap gap-2">
-              <input
-                v-model="movingName"
-                placeholder="jeay#01"
-                autocomplete="off"
-                class="h-9 w-28 rounded-xl border border-white/10 bg-black/40 px-3 text-xs outline-none focus:border-[rgb(var(--accent-rgb)/0.6)]"
-              />
-              <input
-                v-model="movingCode"
-                placeholder="XXXX-XXXX-XXXX-XXXX"
-                autocomplete="off"
-                class="h-9 w-44 rounded-xl border border-white/10 bg-black/40 px-3 font-mono text-xs outline-none focus:border-[rgb(var(--accent-rgb)/0.6)]"
-              />
-              <button
-                type="button"
-                class="gr-fill-soft gr-shine h-9 rounded-xl px-4 text-xs font-bold"
-                :disabled="nameBusy || !movingName || !movingCode"
-                @click="moveName"
-              >
-                Move it here
-              </button>
-            </div>
-          </div>
-
-          <p v-if="nameError" role="alert" class="mt-2 text-xs text-rose-300">{{ nameError }}</p>
-        </section>
-
         <!-- Locked folders -->
         <section v-show="shown('locked')" id="locked" data-section="locked" class="pane gr-card rounded-3xl p-4 sm:p-6">
           <h2 class="section-title"><AppIcon name="folder" :size="15" /> Locked folders</h2>
@@ -848,18 +734,6 @@ onUnmounted(() => window.removeEventListener('keydown', onKey))
               <p class="row-hint">Chime when recording starts, pauses and saves. The start chime is kept out of your clips.</p>
             </div>
             <ToggleSwitch label="Sound effects" :model-value="settings.soundEffects" @update:model-value="update({ soundEffects: $event })" />
-          </div>
-
-          <div class="row">
-            <div class="row-text">
-              <p class="row-title">Friends coming and going</p>
-              <p class="row-hint">A chime when a friend's PC comes up, and another when it goes away. Needs Sound effects on.</p>
-            </div>
-            <ToggleSwitch
-              label="Friend chimes"
-              :model-value="settings.friendSounds"
-              @update:model-value="update({ friendSounds: $event })"
-            />
           </div>
 
           <div class="row">

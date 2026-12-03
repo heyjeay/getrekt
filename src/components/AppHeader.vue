@@ -4,7 +4,6 @@ import appIcon from '@/assets/brand/app-icon.png'
 import HeaderTabs from './HeaderTabs.vue'
 import SourcePicker from './SourcePicker.vue'
 import RecordButton from './RecordButton.vue'
-import FriendsButton from './FriendsButton.vue'
 import ReplayButton from './ReplayButton.vue'
 import UpdatePill from './UpdatePill.vue'
 import { useUpdates } from '@/composables/useUpdates'
@@ -61,7 +60,6 @@ const stepAside = (open: boolean) =>
         <SourcePicker />
         <ReplayButton />
         <RecordButton />
-        <FriendsButton />
       </div>
       <WindowControls />
     </div>

@@ -67,14 +67,6 @@ function remove() {
       >
         <AppIcon name="star" :size="12" filled :stroke="0" />
       </span>
-      <!-- In the feed, said the same way a posted clip says it. -->
-      <span
-        v-if="shot.posted"
-        class="absolute bottom-2 left-2 flex items-center gap-1 rounded-full bg-black/60 px-2 py-0.5 text-[10px] font-black tracking-wider text-go uppercase backdrop-blur-md"
-      >
-        <AppIcon name="check" :size="10" :stroke="3" />
-        Posted
-      </span>
       <span class="absolute right-2 bottom-2 rounded-md bg-black/75 px-1.5 py-0.5 font-mono text-[10px] font-bold text-white">
         {{ shot.width }}×{{ shot.height }}
       </span>

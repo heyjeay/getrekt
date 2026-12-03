@@ -12,18 +12,14 @@ import { useNotch } from '@/composables/useNotch'
 import { useShots, shotSrc, shotThumbSrc, type ShotFile } from '@/composables/useShots'
 import ShotCard from '@/components/ShotCard.vue'
 import MediaViewer, { type ViewerItem } from '@/components/MediaViewer.vue'
-import PostShotDialog from '@/components/PostShotDialog.vue'
+import DescribeShotDialog from '@/components/DescribeShotDialog.vue'
 import { keycaps, useSettings } from '@/composables/useSettings'
 import { formatClock } from '@/composables/useRecorder'
-import { useSharing } from '@/composables/useSharing'
-import { useQuickShare } from '@/composables/useQuickShare'
 
 const router = useRouter()
 const { recordings, loaded, refresh, remove, reveal, copy, update } = useLibrary()
 const { settings } = useSettings()
 const shots = useShots()
-const { status: share } = useSharing()
-const { shareClip } = useQuickShare()
 
 /** Videos and screenshots are both "media"; the pills above the grid switch between them. The
  *  three choices below are picked up where they were left, rather than snapping back every time. */
@@ -62,7 +58,6 @@ const asItem = {
     title: `${shot.app} · ${new Date(shot.takenAt).toLocaleString()}`,
     detail: `${shot.width}×${shot.height}`,
     starred: shot.starred,
-    posted: shot.posted,
   }),
   video: (clip: Recording): ViewerItem => ({
     key: clip.id,
@@ -135,9 +130,7 @@ function cardMenu(event: MouseEvent, item: ViewerItem, folder: string) {
     { label: 'Copy', icon: 'stack', action: () => act(item, 'copy') },
     { label: 'Show in folder', icon: 'folder', action: () => act(item, 'reveal') },
     { label: item.starred ? 'Remove star' : 'Star', icon: 'star', action: () => setStar(item, !item.starred) },
-    ...(item.kind === 'shot'
-      ? [{ label: item.posted ? 'Edit your post…' : 'Post to your feed…', icon: 'upload' as const, action: () => askToPost(item) }]
-      : [{ label: 'Copy a share link', icon: 'send' as const, action: () => shareClip(item.key) }]),
+    ...(item.kind === 'shot' ? [{ label: 'Describe…', icon: 'comment' as const, action: () => askToDescribe(item) }] : []),
     ...(folder
       ? [
           {
@@ -168,25 +161,13 @@ async function act(item: ViewerItem, what: 'copy' | 'reveal' | 'open' | 'delete'
 }
 
 /**
- * Putting a screenshot in the feed, where it sits among the clips. A title and caption are asked
- * for first, the way a clip gets them on its own page; both can be left empty.
+ * Naming a screenshot, the way a clip gets its title on its own page. A picture off the disk has
+ * only a filename until something is written here; both boxes can be left empty.
  */
-const posting = ref<ShotFile | null>(null)
+const describing = ref<ShotFile | null>(null)
 
-function askToPost(item: ViewerItem) {
-  posting.value = shots.shots.value.find((s) => s.path === item.key) ?? null
-}
-
-/** Back from the dialog: say what happened, and offer somewhere to go and look at it. */
-function postedShot(shot: ShotFile, wentIn: boolean) {
-  const sharing = share.value?.sharing
-  notify({
-    title: wentIn ? 'Posted to your feed' : 'Saved',
-    // Posting only marks it shareable; friends reach it while this PC is sharing, same as a clip.
-    detail: wentIn && !sharing ? 'Turn on sharing in Settings so friends can see it' : shot.title || shot.app || shot.name,
-    icon: wentIn ? 'upload' : 'check',
-    action: wentIn ? () => router.push(sharing ? { name: 'feed' } : { name: 'settings', hash: '#sharing' }) : undefined,
-  })
+function askToDescribe(item: ViewerItem) {
+  describing.value = shots.shots.value.find((s) => s.path === item.key) ?? null
 }
 
 /** The star, from the viewer or from a card. */
@@ -197,14 +178,13 @@ function setStar(item: ViewerItem, on: boolean) {
 }
 
 
-type Filter = 'all' | 'games' | 'desktop' | 'posted'
+type Filter = 'all' | 'games' | 'desktop'
 const filter = remembered<Filter>('media.filter', 'all')
 
 const tests: Record<Filter, (r: Recording) => boolean> = {
   all: () => true,
   games: (r) => r.isGame,
   desktop: (r) => !r.isGame,
-  posted: (r) => r.posted,
 }
 
 const filters = computed(() =>
@@ -213,7 +193,6 @@ const filters = computed(() =>
       { id: 'all', label: 'All', icon: 'clips' },
       { id: 'games', label: 'Games', icon: 'gamepad' },
       { id: 'desktop', label: 'Desktop', icon: 'monitor' },
-      { id: 'posted', label: 'Posted', icon: 'upload' },
     ] as { id: Filter; label: string; icon: IconName }[]
   ).map((f) => ({ ...f, count: recordings.value.filter(tests[f.id]).length })),
 )
@@ -402,7 +381,6 @@ onMounted(() => {
             :thumb-url="thumbSrc(item.clip)"
             @contextmenu="cardMenu($event, asItem.video(item.clip!), appOf(item.clip!))"
             @open="show(item.clip!.id)"
-            @share="shareClip(item.clip!.id)"
             @reveal="reveal(item.clip!.id)"
             @delete="remove(item.clip!.id)"
           />
@@ -454,7 +432,6 @@ onMounted(() => {
           :thumb-url="thumbSrc(clip)"
           @contextmenu="cardMenu($event, asItem.video(clip), appOf(clip))"
           @open="show(clip.id)"
-          @share="shareClip(clip.id)"
           @reveal="reveal(clip.id)"
           @delete="remove(clip.id)"
         />
@@ -476,15 +453,14 @@ onMounted(() => {
             @reveal="act($event, 'reveal')"
             @delete="act($event, 'delete')"
             @star="setStar"
-            @post="askToPost"
-            @share="shareClip($event.key)"
+            @describe="askToDescribe"
             @open="act($event, 'open')"
           />
         </Transition>
       </Teleport>
 
       <Teleport to="body">
-        <PostShotDialog v-if="posting" :key="posting.path" :shot="posting" @close="posting = null" @done="postedShot(posting!, $event)" />
+        <DescribeShotDialog v-if="describing" :key="describing.path" :shot="describing" @close="describing = null" />
       </Teleport>
     </template>
 

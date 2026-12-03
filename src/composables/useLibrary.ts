@@ -1,9 +1,7 @@
 import { ref } from 'vue'
 import { invoke, convertFileSrc } from '@tauri-apps/api/core'
 import { log } from '@/config'
-import { useSharing } from './useSharing'
 import { useStorage } from './useStorage'
-import { clipVideoUrl } from '@/p2p/host'
 
 export interface Recording {
   id: string
@@ -13,7 +11,6 @@ export interface Recording {
   durationMs: number
   width: number
   height: number
-  posted: boolean
   /** Kept out of the way of a clear-out, and findable from the Starred pill. */
   starred: boolean
   /** What was recorded, e.g. "Fortnite" or "Display 1". */
@@ -32,7 +29,6 @@ export interface Recording {
 export interface RecordingPatch {
   title?: string
   caption?: string
-  posted?: boolean
   starred?: boolean
 }
 
@@ -90,13 +86,11 @@ function copy(id: string) {
 }
 
 /**
- * Plays through this PC's local streaming server when it's up: proper HTTP range requests keep large
- * 1440p60 clips smooth, where the webview's file protocol can stutter. Falls back to the file protocol.
+ * Plays straight off the disk. This used to go through the local streaming server, whose HTTP range
+ * requests kept large 1440p60 clips smooth; that server went with sharing. If scrubbing a big clip
+ * ever stutters, a loopback-only server is what brings it back.
  */
-export const videoSrc = (r: Recording) => {
-  const host = useSharing().localHost.value
-  return host ? clipVideoUrl(host, r.id) : convertFileSrc(r.videoPath)
-}
+export const videoSrc = (r: Recording) => convertFileSrc(r.videoPath)
 export const thumbSrc = (r: Recording) => (r.thumbPath ? convertFileSrc(r.thumbPath) : '')
 
 export function useLibrary() {

@@ -17,8 +17,6 @@ export interface ViewerItem {
   /** Clips only, for the badge on the filmstrip. */
   durationMs?: number
   starred?: boolean
-  /** Screenshots only: in your feed, where friends can see it. */
-  posted?: boolean
 }
 
 /**
@@ -34,10 +32,8 @@ const emit = defineEmits<{
   open: [item: ViewerItem]
   delete: [item: ViewerItem]
   star: [item: ViewerItem, on: boolean]
-  /** Opens the box for the title and caption; posting itself happens once that's filled in. */
-  post: [item: ViewerItem]
-  /** Copies a link anyone can watch this on, streamed from this PC. */
-  share: [item: ViewerItem]
+  /** Opens the box for the title and the line under it. */
+  describe: [item: ViewerItem]
 }>()
 
 /**
@@ -340,16 +336,6 @@ onUnmounted(() => {
             <AppIcon name="stack" :size="13" class="mr-1 inline" />
             Copy
           </button>
-          <button
-            v-if="current.kind === 'video'"
-            type="button"
-            title="Copy a link anyone can watch it on, straight from this PC"
-            class="gr-fill-muted h-9 rounded-xl px-4 text-xs font-bold"
-            @click="emit('share', current)"
-          >
-            <AppIcon name="send" :size="13" class="mr-1 inline" />
-            Share
-          </button>
           <button v-if="current.kind === 'video'" type="button" class="gr-fill-muted h-9 rounded-xl px-4 text-xs font-bold" @click="emit('open', current)">
             Open clip
           </button>
@@ -382,17 +368,16 @@ onUnmounted(() => {
               +
             </button>
           </div>
-          <!-- Screenshots go in the feed from here, the same as a clip does from its own page. -->
+          <!-- A screenshot is a file with no name of its own until one is written here. -->
           <button
             v-if="current.kind === 'shot'"
             type="button"
-            :title="current.posted ? 'Edit the title and caption, or take it out' : 'Put it in your feed, for friends'"
-            class="h-9 rounded-xl px-4 text-xs font-bold transition"
-            :class="current.posted ? 'bg-[rgb(var(--accent-rgb)/0.22)] text-white hover:bg-[rgb(var(--accent-rgb)/0.32)]' : 'gr-fill-muted'"
-            @click="emit('post', current)"
+            title="Name it, and write the line under it"
+            class="gr-fill-muted h-9 rounded-xl px-4 text-xs font-bold transition"
+            @click="emit('describe', current)"
           >
-            <AppIcon :name="current.posted ? 'check' : 'upload'" :size="13" class="mr-1 inline" />
-            {{ current.posted ? 'Posted' : 'Post' }}
+            <AppIcon name="comment" :size="13" class="mr-1 inline" />
+            Describe
           </button>
           <button
             type="button"

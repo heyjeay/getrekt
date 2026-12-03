@@ -4,17 +4,14 @@ import AppIcon from './icons/AppIcon.vue'
 import { formatClock } from '@/composables/useRecorder'
 import { formatSize } from '@/composables/useStorage'
 
-/** Enough of a clip to draw a card: a local recording or one shared from another PC. */
+/** Enough of a clip to draw a card. */
 export interface CardClip {
   title: string
   durationMs: number
   isGame: boolean
   source: string
   createdAt: number
-  posted?: boolean
-  /** Starred; absent for clips streamed from someone else's PC. */
   starred?: boolean
-  /** File size; absent for clips streamed from someone else's PC. */
   bytes?: number
   /** Smart highlights found in it. */
   highlights?: number
@@ -22,7 +19,7 @@ export interface CardClip {
 
 // `actions` (show in folder, delete) only make sense for clips on this PC.
 const props = withDefaults(defineProps<{ clip: CardClip; thumbUrl?: string; actions?: boolean }>(), { thumbUrl: '', actions: true })
-const emit = defineEmits<{ open: []; reveal: []; delete: []; share: [] }>()
+const emit = defineEmits<{ open: []; reveal: []; delete: [] }>()
 
 // Two-step delete instead of a modal: first click arms, second confirms.
 const armed = ref(false)
@@ -91,14 +88,6 @@ onUnmounted(() => clearTimeout(disarm))
           <AppIcon name="star" :size="12" filled :stroke="0" />
         </span>
 
-        <span
-          v-if="props.clip.posted"
-          class="absolute top-2.5 left-2.5 flex items-center gap-1 rounded-full bg-black/60 px-2 py-0.5 text-[10px] font-black tracking-wider text-go uppercase backdrop-blur-md"
-        >
-          <AppIcon name="check" :size="10" :stroke="3" />
-          Posted
-        </span>
-
         <span class="absolute right-2.5 bottom-2.5 flex items-center gap-1.5">
           <span
             v-if="props.clip.highlights"
@@ -134,15 +123,6 @@ onUnmounted(() => clearTimeout(disarm))
       v-if="props.actions"
       class="absolute top-3.5 right-3.5 flex gap-1.5 opacity-0 transition-all duration-200 group-focus-within:opacity-100 group-hover:-translate-y-1 group-hover:opacity-100"
     >
-      <button
-        type="button"
-        aria-label="Copy a share link"
-        title="Copy a link anyone can watch it on, streamed from this PC"
-        class="grid size-8 place-items-center rounded-xl bg-black/60 text-stone-200 backdrop-blur-md transition hover:bg-black/80 hover:text-white"
-        @click="emit('share')"
-      >
-        <AppIcon name="send" :size="14" />
-      </button>
       <button
         type="button"
         aria-label="Show in folder"

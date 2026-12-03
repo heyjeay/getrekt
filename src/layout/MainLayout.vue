@@ -5,15 +5,12 @@ import { invoke } from '@tauri-apps/api/core'
 import { listen, type UnlistenFn } from '@tauri-apps/api/event'
 import AppHeader from '@/components/AppHeader.vue'
 import ContextMenu from '@/components/ContextMenu.vue'
-import FriendsSidebar from '@/components/FriendsSidebar.vue'
-import { panelOpen, PANEL_WIDTH } from '@/composables/useFriendStatus'
 import LockPrompt from '@/components/LockPrompt.vue'
 import { useLock } from '@/composables/useLock'
 import OnboardingTour from '@/components/OnboardingTour.vue'
 import { formatClock, useRecorder } from '@/composables/useRecorder'
 import { useLibrary } from '@/composables/useLibrary'
 import { useSettings } from '@/composables/useSettings'
-import { useSharing } from '@/composables/useSharing'
 import { useReplay, type ReplaySaved } from '@/composables/useReplay'
 import { useNotch } from '@/composables/useNotch'
 import { useUpdates } from '@/composables/useUpdates'
@@ -23,7 +20,6 @@ const router = useRouter()
 const recorder = useRecorder()
 const library = useLibrary()
 const { settings, loaded: settingsLoaded, load: loadSettings } = useSettings()
-const { load: loadSharing } = useSharing()
 const { load: loadReplay, lastError: replayError } = useReplay()
 const { notify } = useNotch()
 
@@ -134,7 +130,7 @@ onMounted(async () => {
   }
 
   // First paint needs clips and settings; the backend holds the splash for its minimum time.
-  await Promise.allSettled([library.refresh(), loadSettings(), loadSharing(), loadReplay()])
+  await Promise.allSettled([library.refresh(), loadSettings(), loadReplay()])
   log('main ready')
   invoke('app_ready')
   useUpdates().start()
@@ -159,9 +155,6 @@ onUnmounted(() => {
 
     <AppHeader />
 
-    <!-- Who's about, along the right-hand edge of every page. -->
-    <FriendsSidebar />
-
     <!-- One of each for the whole app: the right-click menu, and the prompt for the folder code. -->
     <ContextMenu />
     <LockPrompt />
@@ -169,11 +162,7 @@ onUnmounted(() => {
     <!-- First run only; Settings → Support shows it again. -->
     <OnboardingTour v-if="settingsLoaded && !settings.onboardingSeen" />
 
-    <!-- The page gives up its right-hand edge to the friends panel rather than being covered. -->
-    <main
-      class="relative z-10 min-h-0 flex-1 overflow-hidden transition-[padding] duration-[260ms] ease-[cubic-bezier(0.22,1,0.36,1)]"
-      :style="{ paddingRight: panelOpen ? PANEL_WIDTH : '0' }"
-    >
+    <main class="relative z-10 min-h-0 flex-1 overflow-hidden">
       <RouterView v-slot="{ Component, route }">
         <Transition name="page" mode="out-in">
           <!-- Keyed by path: a #section or ?tab change stays inside the page instead of reloading it. -->

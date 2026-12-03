@@ -34,7 +34,7 @@ use crate::library;
 use crate::pacing::Pacer;
 use crate::stats::{CaptureFormat, FrameCounters, LiveCapture};
 use crate::recorder::{self, EncoderSpec};
-use crate::settings::{AppSettings, SettingsStore};
+use crate::settings::{self, AppSettings, SettingsStore};
 use crate::sounds::{self, Sound};
 use crate::sources::{self, Item};
 
@@ -46,7 +46,13 @@ pub const SAVED_EVENT: &str = "replay://saved";
 const TICKS_PER_SECOND: i64 = 10_000_000;
 /// Segment length. The encoder emits a keyframe about every second, so a saved clip lands within
 /// ~1s of the chosen length regardless; longer segments just mean fewer encoder swaps.
-const SEGMENT_TICKS: i64 = 5 * TICKS_PER_SECOND;
+///
+/// Fifteen rather than five, because every swap builds a whole hardware H.264 encoder and for the
+/// lead below there are two alive at once. At five seconds that was twelve builds a minute for as
+/// long as the buffer ran. The cost: a crash loses up to 15s of the newest segment rather than 5s,
+/// and the buffer holds one segment beyond the replay length, so ~45s on disk for a 30s Reclip
+/// instead of ~35s. Saves get quicker — fewer files to join.
+const SEGMENT_TICKS: i64 = 15 * TICKS_PER_SECOND;
 /// Ask for the next encoder this long before the swap; building one takes a moment.
 const PREPARE_LEAD_TICKS: i64 = 3 * TICKS_PER_SECOND / 2;
 /// How often the watcher re-checks settings and which game Auto should follow.
@@ -577,6 +583,17 @@ fn watch_save(progress: Arc<SaveProgress>) -> mpsc::Sender<()> {
     done
 }
 
+/// Whether the buffer would be capturing a desktop nobody asked for.
+///
+/// Auto means "follow whatever game is running". With none running it resolves to the primary
+/// display, and buffering that is thirty seconds of somebody's desktop that will never be
+/// reclipped — paid for with a hardware H.264 encoder rebuilt every segment, two alive at once
+/// across each swap. A display chosen by hand in the Record menu is a different thing: that was
+/// asked for, so it buffers.
+fn idle_desktop(target: &settings::CaptureTarget, is_game: Option<bool>) -> bool {
+    matches!(target, settings::CaptureTarget::Auto) && is_game != Some(true)
+}
+
 impl ReplayService {
     pub fn status(&self) -> ReplayStatus {
         self.status.lock().unwrap().clone()
@@ -649,7 +666,28 @@ impl ReplayService {
         }
 
         // Resolving is what notices a game launching or closing in Auto mode.
-        let key = sources::resolve(&settings.target).map(|t| t.key).unwrap_or_default();
+        let resolved = sources::resolve(&settings.target).ok();
+
+        // Auto with no game running means the fallback: the primary display. Buffering that is
+        // thirty seconds of somebody's desktop nobody will ever reclip, and it is not free —
+        // every segment builds a hardware H.264 encoder, and for the swap's lead two of them
+        // exist at once. Measured: ~600 MB to 1.4 GB of commit sawing every few seconds while
+        // idle, against ~100 MB with the buffer stopped.
+        //
+        // So Auto waits for something worth keeping. Picking a display in the Record menu is an
+        // explicit answer and still buffers, because then it was asked for.
+        if idle_desktop(&settings.target, resolved.as_ref().map(|r| r.is_game)) {
+            let old = self.running.lock().unwrap().take();
+            if let Some(running) = old {
+                crate::logs::info("reclip buffer stopped: no game to follow");
+                stop_bounded(running);
+            }
+            self.status.lock().unwrap().error = None;
+            self.publish(app);
+            return;
+        }
+
+        let key = resolved.map(|t| t.key).unwrap_or_default();
         let wanted = Signature::of(&settings, &key);
         let restart = {
             let running = self.running.lock().unwrap();
@@ -932,6 +970,20 @@ mod tests {
         buffer.release();
         assert!(files(&buffer) < 12, "pruned as soon as the save lets go");
         let _ = std::fs::remove_dir_all(&buffer.dir);
+    }
+
+    /// The rule that keeps GetRekt from encoding a desktop nobody asked it to.
+    #[test]
+    fn auto_buffers_a_game_but_not_an_idle_desktop() {
+        let auto = settings::CaptureTarget::Auto;
+        let display = settings::CaptureTarget::Display { index: 1 };
+
+        assert!(!idle_desktop(&auto, Some(true)), "a game is what Auto is waiting for");
+        assert!(idle_desktop(&auto, Some(false)), "Auto falling back to a display means no game is running");
+        assert!(idle_desktop(&auto, None), "nothing resolved is not worth buffering either");
+        assert!(!idle_desktop(&display, Some(false)), "a display picked by hand was asked for");
+        assert!(!idle_desktop(&settings::CaptureTarget::Window { process: "x.exe".into(), title: "X".into() }, Some(false)),
+            "so was a window");
     }
 
     #[test]

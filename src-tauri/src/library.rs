@@ -21,8 +21,6 @@ pub struct RecordingMeta {
     pub duration_ms: u64,
     pub width: u32,
     pub height: u32,
-    #[serde(default)]
-    pub posted: bool,
     /// Kept out of the way of a clear-out, and findable from the Starred pill.
     #[serde(default)]
     pub starred: bool,
@@ -53,7 +51,6 @@ pub struct RecordingMeta {
 pub struct RecordingPatch {
     pub title: Option<String>,
     pub caption: Option<String>,
-    pub posted: Option<bool>,
     pub starred: Option<bool>,
 }
 
@@ -161,7 +158,6 @@ pub fn new_recording(app: &AppHandle, source: &str, is_game: bool) -> Result<Rec
         duration_ms: 0,
         width: 0,
         height: 0,
-        posted: false,
         starred: false,
         source: source.to_string(),
         is_game,
@@ -265,9 +261,6 @@ pub fn update(app: &AppHandle, id: &str, patch: RecordingPatch) -> Result<Record
     }
     if let Some(caption) = patch.caption {
         meta.caption = caption.trim().chars().take(500).collect();
-    }
-    if let Some(posted) = patch.posted {
-        meta.posted = posted;
     }
     if let Some(starred) = patch.starred {
         meta.starred = starred;

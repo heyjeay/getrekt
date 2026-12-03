@@ -298,20 +298,15 @@ pub struct ShotFile {
     /// Starred, the same as a clip. Screenshots are only files, so the stars live in a list of
     /// their own rather than beside each one.
     pub starred: bool,
-    /// In your feed, where friends can see it. Nothing else of yours is reachable.
-    pub posted: bool,
-    /// What a friend's GetRekt asks for this one by. Worked out from the path, so it stays the
-    /// same between runs without anything having to be written down.
-    pub share_id: String,
-    /// What it's called in the feed. Empty until something is typed, and the app's name is shown
-    /// instead — a screenshot is worth posting without having to name it first.
+    /// What it's called. Empty until something is typed, and the app's name is shown instead —
+    /// a screenshot is worth keeping without having to name it first.
     pub title: String,
-    /// The line under it in the feed. Empty unless something was written.
+    /// The line under it in the viewer. Empty unless something was written.
     pub caption: String,
 }
 
 /// What somebody wrote about one screenshot. Pictures are only files, so this lives in a list of
-/// its own rather than beside each one, the same as the stars and the posted flags.
+/// its own rather than beside each one, the same as the stars.
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Words {
@@ -338,14 +333,19 @@ fn all_words(app: &AppHandle) -> std::collections::HashMap<String, Words> {
         .unwrap_or_default()
 }
 
-/// Names a screenshot, or clears what was written. Both are trimmed and capped: they're rendered
-/// as text on a friend's PC, never as markup, but there's no reason to carry a novel either.
+/// Trims a written line and caps its length. No control characters survive except newlines.
+fn clean(text: &str, max: usize) -> String {
+    text.trim().chars().filter(|c| !c.is_control() || *c == '\n').take(max).collect::<String>().trim().to_string()
+}
+
+/// Names a screenshot, or clears what was written. Both are trimmed and capped: there's no reason
+/// to carry a novel.
 pub fn set_words(app: &AppHandle, path: &str, title: &str, caption: &str) -> Result<(), String> {
     let mut all = all_words(app);
     let key = path.to_lowercase();
     let words = Words {
-        title: crate::share::thread::clean(title, MAX_TITLE),
-        caption: crate::share::thread::clean(caption, MAX_CAPTION),
+        title: clean(title, MAX_TITLE),
+        caption: clean(caption, MAX_CAPTION),
     };
     if words.title.is_empty() && words.caption.is_empty() {
         all.remove(&key);
@@ -353,59 +353,6 @@ pub fn set_words(app: &AppHandle, path: &str, title: &str, caption: &str) -> Res
         all.insert(key, words);
     }
     std::fs::write(words_file(app)?, serde_json::to_string(&all).map_err(|e| e.to_string())?).map_err(|e| e.to_string())
-}
-
-/// The name a shot goes by to friends: short, opaque, and nothing of the path in it.
-pub fn share_id(path: &std::path::Path) -> String {
-    use sha2::{Digest, Sha256};
-    let digest = Sha256::digest(path.to_string_lossy().to_lowercase().as_bytes());
-    digest.iter().take(8).map(|b| format!("{b:02x}")).collect()
-}
-
-/// Where the posted ones are remembered.
-fn posted_file(app: &AppHandle) -> Result<PathBuf, String> {
-    let dir = app.path().app_local_data_dir().map_err(|e| e.to_string())?.join("shots");
-    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    Ok(dir.join("posted.json"))
-}
-
-fn posted(app: &AppHandle) -> std::collections::HashSet<String> {
-    posted_file(app)
-        .and_then(|path| std::fs::read_to_string(path).map_err(|e| e.to_string()))
-        .ok()
-        .and_then(|text| serde_json::from_str::<Vec<String>>(&text).ok())
-        .map(|list| list.into_iter().map(|path| path.to_lowercase()).collect())
-        .unwrap_or_default()
-}
-
-/// Puts a screenshot in your feed, or takes it back out.
-pub fn set_posted(app: &AppHandle, path: &str, on: bool) -> Result<(), String> {
-    let mut all = posted(app);
-    let key = path.to_lowercase();
-    if on {
-        all.insert(key);
-    } else {
-        all.remove(&key);
-    }
-    let list: Vec<String> = all.into_iter().collect();
-    std::fs::write(posted_file(app)?, serde_json::to_string(&list).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
-    crate::logs::info(format!(
-        "screenshot {} the feed: {}",
-        if on { "added to" } else { "taken out of" },
-        std::path::Path::new(path).file_name().map(|n| n.to_string_lossy()).unwrap_or_default()
-    ));
-    Ok(())
-}
-
-/// The ones friends are allowed to see. A locked folder is never in here.
-pub fn posted_shots(app: &AppHandle) -> Vec<ShotFile> {
-    list(app).unwrap_or_default().into_iter().filter(|shot| shot.posted).collect()
-}
-
-/// Finds a posted shot by the name friends know it as. Nothing else is reachable, and no part of
-/// the id is ever treated as a path.
-pub fn posted_by_share_id(app: &AppHandle, id: &str) -> Option<ShotFile> {
-    posted_shots(app).into_iter().find(|shot| shot.share_id == id)
 }
 
 /// Where the starred screenshots are remembered.
@@ -452,7 +399,6 @@ pub fn list(app: &AppHandle) -> Result<Vec<ShotFile>, String> {
         })
         .collect();
     let starred = stars(app);
-    let in_feed = posted(app);
     let written = all_words(app);
     let mut shots: Vec<ShotFile> = files
         .into_iter()
@@ -477,8 +423,6 @@ pub fn list(app: &AppHandle) -> Result<Vec<ShotFile>, String> {
                 bytes: meta.len(),
                 taken_at,
                 starred: starred.contains(&path.to_string_lossy().to_lowercase()),
-                posted: in_feed.contains(&path.to_string_lossy().to_lowercase()),
-                share_id: share_id(&path),
                 title: written.get(&path.to_string_lossy().to_lowercase()).map(|w| w.title.clone()).unwrap_or_default(),
                 caption: written.get(&path.to_string_lossy().to_lowercase()).map(|w| w.caption.clone()).unwrap_or_default(),
             })
@@ -606,9 +550,7 @@ pub fn delete(app: &AppHandle, path: &str) -> Result<(), String> {
         }
     }
     let _ = star(app, &path.to_string_lossy(), false);
-    let _ = set_posted(app, &path.to_string_lossy(), false);
     let _ = set_words(app, &path.to_string_lossy(), "", "");
-    crate::share::thread::forget(app, &format!("{}{}", crate::share::thread::SHOT, share_id(&path)));
     crate::logs::info(format!("screenshot deleted: {}", path.file_name().map(|n| n.to_string_lossy()).unwrap_or_default()));
     Ok(())
 }

@@ -15,7 +15,6 @@ use tauri_plugin_updater::{Update, UpdaterExt};
 use crate::config::debug_log;
 use crate::recorder::Recorder;
 use crate::replay::ReplayService;
-use crate::share::ShareService;
 use crate::sounds::{self, Sound};
 
 pub const PROGRESS_EVENT: &str = "updater://progress";
@@ -171,7 +170,6 @@ pub async fn install(app: &AppHandle) -> Result<(), String> {
         let _ = recorder.stop(app);
     }
     app.state::<ReplayService>().shutdown();
-    app.state::<ShareService>().shutdown().await;
 
     update.install(bytes).map_err(|e| format!("Install failed: {e}"))?;
     app.restart();

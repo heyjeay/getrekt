@@ -8,7 +8,6 @@ mod foreground;
 mod highlights;
 mod hotkeys;
 mod island;
-mod friends;
 mod library;
 mod lock;
 mod overlay;
@@ -29,7 +28,6 @@ pub mod diagnostics {
     pub use crate::screenshot::{display_both_ways, screen_png, screen_png_8bit, region_report, white_levels, window_png, window_samples, window_white};
 }
 pub mod settings;
-pub mod share;
 mod social;
 mod sounds;
 pub mod sources;
@@ -51,7 +49,6 @@ use library::{RecordingMeta, RecordingPatch};
 use recorder::{Recorder, Status};
 use settings::{AppSettings, SettingsStore};
 use replay::{ReplayService, ReplayStatus};
-use share::{ShareService, ShareStatus};
 use sources::Source;
 use stats::{ClipStats, LiveCapture, Smoothness, SmoothnessCache, StatsCache};
 
@@ -125,22 +122,7 @@ async fn copy_recording(app: AppHandle, id: String) -> Result<(), String> {
     library::copy(&app, &id)
 }
 
-/// Puts a screenshot in your feed, where friends can see it, or takes it back out.
-#[tauri::command]
-async fn post_screenshot(app: AppHandle, path: String, on: bool) -> Result<(), String> {
-    screenshot::set_posted(&app, &path, on)
-}
-
-/// A friend's PC came up, or went away. The front end is what asks their PCs, so it's what says
-/// when to chime; the sound itself is played back here so it works with the window out of the way.
-#[tauri::command]
-async fn friend_chime(app: AppHandle, online: bool) {
-    let sound = if online { sounds::Sound::FriendOn } else { sounds::Sound::FriendOff };
-    crate::logs::info(format!("friend went {}{}", if online { "online" } else { "offline" }, if sounds::enabled(&app, sound) { "" } else { " (chime off)" }));
-    sounds::play(&app, sound);
-}
-
-/// Names a screenshot and writes the line under it, for the feed.
+/// Names a screenshot and writes the line under it, shown in the viewer.
 #[tauri::command]
 async fn describe_screenshot(app: AppHandle, path: String, title: String, caption: String) -> Result<(), String> {
     screenshot::set_words(&app, &path, &title, &caption)
@@ -156,70 +138,6 @@ async fn set_recording_allowed_command(app: AppHandle, on: Option<bool>) {
 #[tauri::command]
 async fn star_screenshot(app: AppHandle, path: String, on: bool) -> Result<(), String> {
     screenshot::star(&app, &path, on)
-}
-
-/// The name this PC goes by, claiming one the first time it's asked for.
-#[tauri::command]
-async fn my_handle(app: AppHandle) -> Result<String, String> {
-    let have = app.state::<settings::SettingsStore>().get(&app).handle;
-    match have.is_empty() {
-        false => Ok(have),
-        true => friends::claim_name(&app, None).await,
-    }
-}
-
-/// The name and the code that moves it to another PC, for showing in Settings.
-#[derive(serde::Serialize)]
-#[serde(rename_all = "camelCase")]
-struct NameAndCode {
-    handle: String,
-    recovery: String,
-}
-
-#[tauri::command]
-async fn my_name(app: AppHandle) -> NameAndCode {
-    let settings = app.state::<settings::SettingsStore>().get(&app);
-    NameAndCode { handle: settings.handle, recovery: settings.handle_recovery }
-}
-
-/// Moves a name from another PC onto this one, given its code.
-#[tauri::command]
-async fn recover_name(app: AppHandle, name: String, code: String) -> Result<String, String> {
-    friends::recover_name(&app, &name, &code).await
-}
-
-/// Takes a different name, if the one picked for you isn't to your taste.
-#[tauri::command]
-async fn change_handle(app: AppHandle, wanted: String) -> Result<String, String> {
-    friends::claim_name(&app, Some(wanted)).await
-}
-
-/// Knocks on the PC that goes by this name.
-#[tauri::command]
-async fn ask_to_be_friends(app: AppHandle, name: String) -> Result<friends::Asked, String> {
-    friends::ask(&app, &name).await
-}
-
-/// The knocks waiting on us, and the ones we're waiting on.
-#[tauri::command]
-async fn friend_requests(app: AppHandle) -> friends::Book {
-    friends::load(&app)
-}
-
-#[tauri::command]
-async fn accept_friend(app: AppHandle, id: String) -> Result<(), String> {
-    friends::accept(&app, &id).await
-}
-
-#[tauri::command]
-async fn decline_friend(app: AppHandle, id: String) -> Result<(), String> {
-    friends::decline(&app, &id)
-}
-
-/// Asks everyone we've knocked on how it went; returns how many said yes.
-#[tauri::command]
-async fn collect_friend_answers(app: AppHandle) -> Result<usize, String> {
-    friends::collect(&app).await
 }
 
 /// What's locked, and whether it's open at the moment.
@@ -355,11 +273,6 @@ fn set_settings(app: AppHandle, settings: State<'_, SettingsStore>, value: AppSe
             allow_media_dir(&app, std::path::Path::new(dir));
         }
     }
-    // Name changes go through the share service too, so replies you send pick up the new name.
-    let sharing_changed = value.sharing_enabled != previous.sharing_enabled
-        || value.share_port != previous.share_port
-        || value.share_key != previous.share_key
-        || value.display_name != previous.display_name;
     if value.start_with_windows != previous.start_with_windows {
         apply_autostart(&app, value.start_with_windows);
     }
@@ -373,10 +286,6 @@ fn set_settings(app: AppHandle, settings: State<'_, SettingsStore>, value: AppSe
     }
     if voice_changed || mic_changed {
         app.state::<voice::VoiceService>().apply(&app);
-    }
-    if sharing_changed {
-        let app = app.clone();
-        tauri::async_runtime::spawn(async move { app.state::<ShareService>().apply(&app).await });
     }
     Ok(saved)
 }
@@ -833,38 +742,6 @@ async fn install_update(app: AppHandle) -> Result<(), String> {
     updates::install(&app).await
 }
 
-#[tauri::command]
-fn share_status(app: AppHandle, share: State<'_, ShareService>) -> ShareStatus {
-    share.status(&app)
-}
-
-#[tauri::command]
-async fn set_sharing(app: AppHandle, enabled: bool) -> Result<ShareStatus, String> {
-    let store = app.state::<SettingsStore>();
-    let mut value = store.get(&app);
-    value.sharing_enabled = enabled;
-    store.set(&app, value)?;
-    Ok(app.state::<ShareService>().apply(&app).await)
-}
-
-/// Starts the server and the search for a way in from scratch, for the "Try again" button.
-#[tauri::command]
-async fn retry_sharing(app: AppHandle) -> Result<ShareStatus, String> {
-    let share = app.state::<ShareService>();
-    share.shutdown().await;
-    Ok(share.apply(&app).await)
-}
-
-/// New invite key: every link handed out before stops working.
-#[tauri::command]
-async fn reset_share_key(app: AppHandle) -> Result<ShareStatus, String> {
-    let store = app.state::<SettingsStore>();
-    let mut value = store.get(&app);
-    value.share_key = settings::new_key();
-    store.set(&app, value)?;
-    Ok(app.state::<ShareService>().apply(&app).await)
-}
-
 /// Global hotkeys swallow their keys before the webview sees them, so rebinding needs them off.
 #[tauri::command]
 fn set_hotkeys_suspended(app: AppHandle, settings: State<'_, SettingsStore>, suspended: bool) -> Result<(), String> {
@@ -1177,7 +1054,6 @@ pub fn run() {
         })
         .manage(Recorder::default())
         .manage(SettingsStore::default())
-        .manage(ShareService::default())
         .manage(ReplayService::default())
         .manage(StatsCache::default())
         .manage(SmoothnessCache::default())
@@ -1212,27 +1088,6 @@ pub fn run() {
                 });
             }
 
-            // The key friends seal requests to. Published whether or not sharing is on: a PC
-            // nobody can reach directly can still be written to, which is how a request left
-            // while this one was off gets picked up at all.
-            {
-                let handle = handle.clone();
-                tauri::async_runtime::spawn(async move {
-                    let settings = handle.state::<SettingsStore>().get(&handle);
-                    let Some(public) = share::mail::public_of(&settings.mail_key) else { return };
-                    if let Err(e) =
-                        share::phonebook::register_key(&settings.client_id, &settings.phonebook_secret, &public).await
-                    {
-                        logs::warn(format!("couldn't publish this PC's mail key: {e}"));
-                        return;
-                    }
-                    // Anything left for us while this PC was off, taken in before anyone looks.
-                    if let Err(e) = friends::collect(&handle).await {
-                        logs::warn(format!("couldn't read the mailbox: {e}"));
-                    }
-                });
-            }
-
             let saved = handle.state::<SettingsStore>().get(handle);
             // Windows 11 keeps Print Screen for its Snipping Tool; take it back before registering,
             // or a Print Screen hotkey would register fine and then never fire.
@@ -1259,9 +1114,6 @@ pub fn run() {
             discord::start(handle);
             updates::start_schedule(handle);
             handle.state::<voice::VoiceService>().apply(handle);
-
-            let share_app = handle.clone();
-            tauri::async_runtime::spawn(async move { share_app.state::<ShareService>().apply(&share_app).await });
             Ok(())
         })
         .on_window_event(|window, event| {
@@ -1294,15 +1146,6 @@ pub fn run() {
             update_recording,
             delete_recording,
             copy_recording,
-            my_handle,
-            my_name,
-            recover_name,
-            change_handle,
-            ask_to_be_friends,
-            friend_requests,
-            accept_friend,
-            decline_friend,
-            collect_friend_answers,
             lock_state,
             lock_set_code,
             lock_unlock,
@@ -1312,10 +1155,8 @@ pub fn run() {
             elevation_state,
             restart_as_admin,
             star_screenshot,
-            post_screenshot,
             set_recording_allowed_command,
             describe_screenshot,
-            friend_chime,
             reveal_recording,
             open_recording,
             app_ready,
@@ -1328,12 +1169,8 @@ pub fn run() {
             default_recordings_dir,
             set_hotkeys_suspended,
             open_recordings_dir,
-            share_status,
             replay_status,
             replay_save,
-            set_sharing,
-            retry_sharing,
-            reset_share_key,
             clip_stats,
             clip_smoothness,
             capture_stats,
@@ -1394,11 +1231,9 @@ pub fn run() {
         .build(tauri::generate_context!())
         .expect("error while building GetRekt")
         .run(|app, event| {
-            // Close the router port on quit so nothing stays forwarded to this PC.
             if let tauri::RunEvent::Exit = event {
                 app.state::<ReplayService>().shutdown();
                 app.state::<voice::VoiceService>().shutdown();
-                tauri::async_runtime::block_on(app.state::<ShareService>().shutdown());
             }
         });
 }

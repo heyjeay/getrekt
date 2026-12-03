@@ -3,11 +3,8 @@ import { computed, onMounted, onUnmounted, ref } from 'vue'
 import AppIcon from './icons/AppIcon.vue'
 import { formatClock } from '@/composables/useRecorder'
 
-const props = withDefaults(defineProps<{ src: string; poster?: string; posted?: boolean; canPost?: boolean }>(), {
-  poster: undefined,
-  canPost: true,
-})
-const emit = defineEmits<{ share: []; time: [ms: number]; duration: [ms: number] }>()
+const props = withDefaults(defineProps<{ src: string; poster?: string }>(), { poster: undefined })
+const emit = defineEmits<{ time: [ms: number]; duration: [ms: number] }>()
 
 const video = ref<HTMLVideoElement>()
 const playing = ref(false)
@@ -298,18 +295,6 @@ defineExpose({ toggle })
                 </div>
               </Transition>
             </div>
-
-            <button
-              v-if="props.canPost"
-              type="button"
-              class="flex h-8 items-center gap-1.5 rounded-xl px-2.5 text-[11px] font-black tracking-wider uppercase transition-all active:scale-95"
-              :class="props.posted ? 'bg-go/15 text-go' : 'gr-fill-soft gr-shine'"
-              :aria-label="props.posted ? 'Remove from feed' : 'Post to feed'"
-              @click="emit('share')"
-            >
-              <AppIcon :name="props.posted ? 'check' : 'upload'" :size="14" :stroke="2.4" />
-              <span class="hidden sm:inline">{{ props.posted ? 'Posted' : 'Post' }}</span>
-            </button>
           </div>
         </div>
       </div>
