@@ -38,18 +38,23 @@
 
 :root {
   /*
-   * The logo's own gradient, sampled down the fist in src-tauri/icons/icon.png. Its red channel
-   * holds at 183 the whole way while the green sweeps 4 → 66 → 4, so it runs pure red, out to
-   * orange across the middle, and back. That sweep is the brand: red first, orange as the warm
-   * end of it, never as the base. Lifted a little from the logo's own values, which are sized for
-   * a solid shape on white rather than for text and hairlines on near-black.
+   * The wordmark's ramp, which is the red people actually look at: REKT in the header sweeps
+   * #e3321b → #b8140a and nothing else, hue 6.9° down to 3.4°, a single red that barely moves.
+   *
+   * These used to be sampled down the fist in src-tauri/icons/icon.png instead. Its red channel
+   * holds at 183 while the green swings 4 → 66 → 4, and that excursion reaches hue 18° — which
+   * is orange, not a lighter red. Right brand, wrong part of it: the fist is a solid shape read
+   * on white, the wordmark is the mark read on near-black, and fills here are the latter.
    */
-  --accent-rgb: 203 12 8;
-  /* The orange the gradient reaches mid-fist; the far end of a fill, not a colour of its own. */
-  --accent-warm-rgb: 206 66 6;
-  /* Light enough to read as small text and icons against the surfaces below. */
+  /* The midpoint of the sweep. */
+  --accent-rgb: 206 35 21;
+  /* Its top. Pulled 2% off #e3321b so white still clears 4.5:1 where this starts a fill. */
+  --accent-warm-rgb: 222 47 25;
+  /* Light enough to read as small text and icons against the surfaces below. Already on the
+     wordmark's hue line, so it is the one value here the fist never pulled off course. */
   --accent-tint-rgb: 255 86 74;
-  --accent-deep-rgb: 124 6 4;
+  /* Its bottom. The deep end of a fill is still this red, not the near-maroon it used to fade to. */
+  --accent-deep-rgb: 184 20 10;
   /*
    * Neutral near-blacks. These used to carry the accent's warmth, which under the translucent
    * fills below came out bronze: a 30% orange over a brown grey is brown. The red does the
@@ -184,8 +189,8 @@
 /*
  * The primary fill: active tabs, the record button, every confirming button. This is where the
  * bronze came from — a 30% accent laid over the warm grey surfaces underneath. It carries the
- * logo's own sweep now, orange shoulder into red into the deep end, with nothing showing through.
- * White text clears 4.5:1 against every stop.
+ * wordmark's own sweep now, top into midpoint into bottom, with nothing showing through.
+ * White text clears 4.5:1 against every stop (4.64, 5.42, 6.68).
  */
 .gr-fill-soft {
   background:
@@ -236,9 +241,9 @@
   }
 }
 
-/* The red of the fist icon (#b60a04 to #b62404), lifted slightly at the top so it reads on dark. */
+/* The sweep the accent tokens above are taken from, so the two cannot drift apart again. */
 .wordmark-red {
-  background: linear-gradient(180deg, #e3321b 0%, #b8140a 100%);
+  background: linear-gradient(180deg, rgb(var(--accent-warm-rgb)) 0%, rgb(var(--accent-deep-rgb)) 100%);
   -webkit-background-clip: text;
   background-clip: text;
   color: transparent;
