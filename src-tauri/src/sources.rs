@@ -116,12 +116,17 @@ struct WindowInfo {
     process: String,
     pid: u32,
     rect: RECT,
-    is_game: bool,
+    looks: Looks,
     fullscreen: bool,
     minimized: bool,
 }
 
 impl WindowInfo {
+    /// Whether the picker should offer this under Games. Starting a buffer takes more than this.
+    fn is_game(&self) -> bool {
+        self.looks != Looks::App
+    }
+
     fn area(&self) -> i64 {
         (self.rect.right - self.rect.left) as i64 * (self.rect.bottom - self.rect.top) as i64
     }
@@ -132,7 +137,7 @@ impl WindowInfo {
             title: self.title.clone(),
             process: self.process.clone(),
             index: None,
-            is_game: self.is_game,
+            is_game: self.is_game(),
             primary: false,
             minimized: self.minimized,
             width: (self.rect.right - self.rect.left).max(0) as u32,
@@ -185,17 +190,36 @@ fn is_cloaked(hwnd: HWND) -> bool {
     result.is_ok() && cloaked != 0
 }
 
-fn classify(path: &str, process: &str, title: &str, fullscreen: bool) -> bool {
+/// What a window looks like.
+///
+/// `Known` is a game we can name, from its exe or from where it's installed. `Fullscreen` only
+/// fills a screen, which is just as true of a chat app parked on a second monitor, so on its own
+/// it isn't evidence of much: see `detect_game` for what it takes to act on it. Being wrong here
+/// is expensive, because Auto buffers whatever it decides is a game and a buffer is a hardware
+/// H.264 encoder running at 60fps.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Looks {
+    Known,
+    Fullscreen,
+    App,
+}
+
+fn classify(path: &str, process: &str, title: &str, fullscreen: bool) -> Looks {
     let path = path.to_lowercase();
     if NON_GAMES.contains(&process) || LAUNCHER_DIRS.iter().any(|d| path.contains(d)) {
-        return false;
+        return Looks::App;
     }
-    GAME_EXES.contains(&process)
+    if GAME_EXES.contains(&process)
         || GAME_SUFFIXES.iter().any(|s| process.ends_with(s))
         || GAME_DIRS.iter().any(|d| path.contains(d))
         || (process == "javaw.exe" && title.starts_with("Minecraft"))
-        // Borderless/fullscreen and not a known app: very likely a game.
-        || fullscreen
+    {
+        return Looks::Known;
+    }
+    match fullscreen {
+        true => Looks::Fullscreen,
+        false => Looks::App,
+    }
 }
 
 fn inspect(window: Window, own_pid: u32) -> Option<WindowInfo> {
@@ -226,9 +250,9 @@ fn inspect(window: Window, own_pid: u32) -> Option<WindowInfo> {
         && monitor_rect(unsafe { MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST) }).is_some_and(|m| {
             rect.left <= m.left && rect.top <= m.top && rect.right >= m.right && rect.bottom >= m.bottom
         });
-    let is_game = classify(&path, &process, &title, fullscreen);
+    let looks = classify(&path, &process, &title, fullscreen);
 
-    Some(WindowInfo { window, title, process, pid, rect, is_game, fullscreen, minimized })
+    Some(WindowInfo { window, title, process, pid, rect, looks, fullscreen, minimized })
 }
 
 fn windows() -> Vec<WindowInfo> {
@@ -269,9 +293,20 @@ pub fn list() -> Vec<Source> {
 }
 
 /// Best game to record right now: the foreground game, else the biggest visible one.
+///
+/// A window that looks like a game only because it fills a screen has to be the foreground one to
+/// count. Otherwise a fullscreen app left on a second monitor — a chat client, a dashboard, a
+/// browser that isn't on the list — reads as a game for as long as it's open, and Auto buffers it
+/// at 60fps for a Reclip nobody is ever going to take. Named games are exempt: alt-tabbing out of
+/// one for a moment shouldn't drop the buffer on the fight you're in.
 fn detect_game(wins: Vec<WindowInfo>) -> Option<WindowInfo> {
     let foreground = unsafe { GetForegroundWindow() };
-    let mut games: Vec<WindowInfo> = wins.into_iter().filter(|w| w.is_game && !w.minimized).collect();
+    let mut games: Vec<WindowInfo> = wins
+        .into_iter()
+        .filter(|w| {
+            w.is_game() && !w.minimized && (w.looks == Looks::Known || w.window.as_raw_hwnd() == foreground.0)
+        })
+        .collect();
     if let Some(i) = games.iter().position(|w| w.window.as_raw_hwnd() == foreground.0) {
         return Some(games.swap_remove(i));
     }
@@ -284,7 +319,7 @@ fn detect_game(wins: Vec<WindowInfo>) -> Option<WindowInfo> {
 /// through from. Games first: those are the ones somebody is pressing a screenshot key in.
 pub fn elevated_app() -> Option<String> {
     let mut open: Vec<WindowInfo> = windows().into_iter().filter(|w| !w.minimized).collect();
-    open.sort_by_key(|w| !w.is_game);
+    open.sort_by_key(|w| !w.is_game());
     open.into_iter()
         .find(|w| crate::elevation::above_us(w.pid))
         // The exe's name rather than the window title, which is what the logs use as well.
@@ -297,11 +332,13 @@ pub fn detect() -> Option<Source> {
 
 fn from_window(info: WindowInfo) -> Resolved {
     let r = info.rect;
+    // Read before the fields below move out of `info`.
+    let is_game = info.is_game();
     Resolved {
         key: format!("window:{:?}", info.window.as_raw_hwnd()),
         item: Item::Window(info.window),
         label: info.title,
-        is_game: info.is_game,
+        is_game,
         pid: Some(info.pid),
         anchor: ((r.left + r.right) / 2, (r.top + r.bottom) / 2),
     }
@@ -346,4 +383,40 @@ pub fn resolve(target: &CaptureTarget) -> Result<Resolved, String> {
     }?;
     debug_log!("resolved capture target: {} (game: {})", resolved.label, resolved.is_game);
     Ok(resolved)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Auto buffers whatever this calls a game, so the line between "a game" and "an app that
+    /// happens to fill a screen" is what keeps a hardware encoder from running all day.
+    #[test]
+    fn a_fullscreen_app_is_not_a_game_the_way_a_named_one_is() {
+        // Named outright, wherever it is and whatever shape its window is.
+        assert_eq!(classify(r"d:\games\gta5.exe", "gta5.exe", "GTA V", false), Looks::Known);
+        assert_eq!(
+            classify(r"c:\program files\steam\steamapps\common\x\x.exe", "x.exe", "X", false),
+            Looks::Known,
+        );
+        assert_eq!(classify(r"c:\x\thing-win64-shipping.exe", "thing-win64-shipping.exe", "Thing", false), Looks::Known);
+        assert_eq!(classify(r"c:\java\javaw.exe", "javaw.exe", "Minecraft 1.20", false), Looks::Known);
+
+        // On the list of things that fill a screen without being games.
+        assert_eq!(classify(r"c:\chrome\chrome.exe", "chrome.exe", "YouTube", true), Looks::App);
+        // A launcher inside a game publisher's folder is still a launcher.
+        assert_eq!(
+            classify(r"c:\program files\epic games\launcher\x.exe", "x.exe", "Epic", true),
+            Looks::App,
+        );
+
+        // The case that had GetRekt encoding a chat window at 60fps: fullscreen, unlisted, and so
+        // indistinguishable from an unknown game by its window alone. `detect_game` is what draws
+        // the line, by asking whether it's the window being used.
+        assert_eq!(classify(r"c:\users\me\appdata\local\claude\claude.exe", "claude.exe", "Claude", true), Looks::Fullscreen);
+        assert_eq!(classify(r"d:\itch\unknown.exe", "unknown.exe", "Some Indie Game", true), Looks::Fullscreen);
+
+        // Windowed and unlisted is just an app.
+        assert_eq!(classify(r"c:\x\notepad.exe", "notepad.exe", "notes.txt", false), Looks::App);
+    }
 }
