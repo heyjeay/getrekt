@@ -71,9 +71,8 @@ const TROUGH: [number, number, number] = [70, 0, 12]
 const CREST_A = 170
 const TROUGH_A = 190
 
-/** Strength of the drop a press makes, and of the one a drag across a cell makes. */
+/** Strength of the drop a press makes. */
 const PRESS = 3
-const DRAG = 0.3
 
 /**
  * A field held open on purpose drops its own ripple this often, so the surface is never quite
@@ -102,7 +101,6 @@ type Field = {
   holdUntil: number
   idle: boolean
   nextDrop: number
-  cell: number
 }
 
 const fields = new Map<HTMLElement, Field>()
@@ -138,7 +136,6 @@ function makeField(host: HTMLElement): Field | null {
     holdUntil: 0,
     idle: false,
     nextDrop: 0,
-    cell: -1,
   }
 }
 
@@ -315,49 +312,16 @@ function press(event: PointerEvent) {
 }
 
 /**
- * Hover. The cursor trails its own small wake across a button, one drop per cell it crosses, so
- * the water is already moving by the time anything is pressed.
+ * Listens for the life of the window; there is nothing to tear down.
  *
- * This costs nothing at rest, which is the whole reason it is allowed to start a field: stop
- * moving and no more drops go in, the water settles within the second, and the field and its
- * frame loop go with it. A button nobody is pointing at is never simulated.
+ * Presses only. Hovering used to leave a wake behind the cursor, which is what the menu this
+ * came from does, but on a window you are moving a mouse across all day it reads as something
+ * chasing the pointer rather than as water. A button answers being pressed, and the record
+ * button moves on its own; nothing else moves because you went past it.
  */
-function hover(event: PointerEvent) {
-  if (calmer.matches) return
-  const host = hostOf(event)
-  if (!host) return
-
-  // The same clock the frame loop runs on, rather than the event's own.
-  const now = performance.now()
-
-  let f = fields.get(host)
-  if (!f) {
-    const made = makeField(host)
-    if (!made) return
-    f = made
-    fields.set(host, f)
-    host.classList.add('gr-rippling')
-  }
-  if (!f.canvas.isConnected) host.append(f.canvas)
-
-  const at = cellUnder(f, event)
-  if (!at) return
-  // One drop per cell, not per event: a mouse reports far more often than the grid is wide.
-  const cell = at.y * f.w + at.x
-  if (cell === f.cell) return
-  f.cell = cell
-  drop(f, at.x, at.y, DRAG)
-  // Hover keeps the water alive while the cursor is over it, but never speeds it up: the slow
-  // step is what makes a wake look like water rather than static.
-  f.holdUntil = now + HOLD_MS
-  start()
-}
-
-/** Listens for the life of the window; there is nothing to tear down. */
 export function installRipples() {
   // Captured, so a button whose own handler stops the event still answers the press.
   window.addEventListener('pointerdown', press, { capture: true, passive: true })
-  window.addEventListener('pointermove', hover, { capture: true, passive: true })
 }
 
 /**
