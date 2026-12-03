@@ -49,6 +49,17 @@ const FAST_MS = 1400
 const HOLD_MS = 2600
 
 /**
+ * The last stretch of that, spent going out rather than being switched off.
+ *
+ * The hold is a clock, so it comes due wherever the water happens to be, and damping has not
+ * taken it anywhere near invisible by then: a press is still around a tenth of its height at
+ * 2600ms, which is alpha in the forties. Removing the canvas there is a frame of water and then
+ * nothing. Over this last stretch it is faded out instead, so by the time it goes there is
+ * nothing left to see go.
+ */
+const FADE_MS = 700
+
+/**
  * Lone pixels that glow up and back down on their own, over this many paints. Most of what makes
  * the surface look alive rather than computed, and it costs a pass over cells already being
  * walked. Only ever on water that something is already disturbing, since a field exists at all
@@ -93,6 +104,8 @@ type Field = {
   stepMs: number
   fastUntil: number
   holdUntil: number
+  /** Last opacity written, so the style is only touched when it actually changes. */
+  faded: number
 }
 
 const fields = new Map<HTMLElement, Field>()
@@ -147,6 +160,7 @@ function makeField(host: HTMLElement): Field | null {
     stepMs: STEP_MS,
     fastUntil: 0,
     holdUntil: 0,
+    faded: 1,
   }
 }
 
@@ -224,6 +238,17 @@ function step(f: Field, now: number): boolean {
   }
 
   f.ctx.putImageData(f.image, 0, 0)
+
+  // Fade over the last stretch, so the canvas is already invisible when its time comes. Opacity
+  // on the element rather than a multiply over every cell: it composites, and the water underneath
+  // carries on moving the whole way out instead of flattening as it goes.
+  const left = f.holdUntil - now
+  const fade = left >= FADE_MS ? 1 : Math.max(0, left / FADE_MS)
+  if (Math.abs(fade - f.faded) > 0.01) {
+    f.canvas.style.opacity = fade >= 1 ? '' : String(fade)
+    f.faded = fade
+  }
+
   // Held for a fixed time rather than until the water reads as still. A wave field passes through
   // near-zero every time it inverts, so asking "is anything still moving" catches it flat and
   // throws the ripple away in the middle of itself.
