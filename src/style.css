@@ -45,16 +45,22 @@
    * holds at 183 while the green swings 4 → 66 → 4, and that excursion reaches hue 18° — which
    * is orange, not a lighter red. Right brand, wrong part of it: the fist is a solid shape read
    * on white, the wordmark is the mark read on near-black, and fills here are the latter.
+   *
+   * Taken from what the glyph *renders*, not from the stops of .wordmark-red below. That gradient
+   * spans the line box, which is taller than the letters, so REKT only ever shows its middle —
+   * #ca2717 down to #bc1d0f, never the #e3321b or #b8140a at either end. A fill shows the whole
+   * ramp, so stops copied off that rule come out brighter on top and never reach the dark the
+   * mark reads as. Measured off the rendered glyph at 120px: top, middle, bottom.
    */
-  /* The midpoint of the sweep. */
-  --accent-rgb: 206 35 21;
-  /* Its top. Pulled 2% off #e3321b so white still clears 4.5:1 where this starts a fill. */
-  --accent-warm-rgb: 222 47 25;
+  /* The middle of the glyph. */
+  --accent-rgb: 196 34 19;
+  /* The top of the glyph. */
+  --accent-warm-rgb: 202 39 23;
   /* Light enough to read as small text and icons against the surfaces below. Already on the
      wordmark's hue line, so it is the one value here the fist never pulled off course. */
   --accent-tint-rgb: 255 86 74;
-  /* Its bottom. The deep end of a fill is still this red, not the near-maroon it used to fade to. */
-  --accent-deep-rgb: 184 20 10;
+  /* The bottom of the glyph. The deep end of a fill is this red, not a near-maroon. */
+  --accent-deep-rgb: 188 29 15;
   /*
    * Neutral near-blacks. These used to carry the accent's warmth, which under the translucent
    * fills below came out bronze: a 30% orange over a brown grey is brown. The red does the
@@ -190,11 +196,11 @@
  * The primary fill: active tabs, the record button, every confirming button. This is where the
  * bronze came from — a 30% accent laid over the warm grey surfaces underneath. It carries the
  * wordmark's own sweep now, top into midpoint into bottom, with nothing showing through.
- * White text clears 4.5:1 against every stop (4.64, 5.42, 6.68).
+ * White text clears 4.5:1 against every stop (5.51, 5.86, 6.32), and 4.82 under the sheen.
  */
 .gr-fill-soft {
   background:
-    linear-gradient(155deg, rgba(255, 255, 255, 0.1) 0%, rgba(255, 255, 255, 0) 46%),
+    linear-gradient(155deg, rgba(255, 255, 255, 0.05) 0%, rgba(255, 255, 255, 0) 46%),
     linear-gradient(168deg, rgb(var(--accent-warm-rgb)) 0%, rgb(var(--accent-rgb)) 52%, rgb(var(--accent-deep-rgb)) 100%);
   box-shadow:
     0 4px 14px -6px rgba(0, 0, 0, 0.7),
@@ -202,7 +208,7 @@
 }
 .gr-fill-soft:hover {
   background:
-    linear-gradient(155deg, rgba(255, 255, 255, 0.14) 0%, rgba(255, 255, 255, 0) 46%),
+    linear-gradient(155deg, rgba(255, 255, 255, 0.09) 0%, rgba(255, 255, 255, 0) 46%),
     linear-gradient(168deg, rgb(var(--accent-warm-rgb)) 0%, rgb(var(--accent-rgb)) 42%, rgb(var(--accent-deep-rgb)) 100%);
 }
 
@@ -241,9 +247,13 @@
   }
 }
 
-/* The sweep the accent tokens above are taken from, so the two cannot drift apart again. */
+/*
+ * Literal stops on purpose. These run across the line box, not the letters, so the glyph shows
+ * only the middle of them; the accent tokens above are that middle, and are not interchangeable
+ * with these. Pointing this rule at them would darken the mark by the same amount twice.
+ */
 .wordmark-red {
-  background: linear-gradient(180deg, rgb(var(--accent-warm-rgb)) 0%, rgb(var(--accent-deep-rgb)) 100%);
+  background: linear-gradient(180deg, #e3321b 0%, #b8140a 100%);
   -webkit-background-clip: text;
   background-clip: text;
   color: transparent;
