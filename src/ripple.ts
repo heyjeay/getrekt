@@ -74,16 +74,6 @@ const TROUGH_A = 190
 /** Strength of the drop a press makes. */
 const PRESS = 3
 
-/**
- * A field held open on purpose drops its own ripple this often, so the surface is never quite
- * still. The menu's numbers again. Nothing switches this on by itself: a component asks for it
- * through keepRippling and is answerable for turning it off.
- */
-const IDLE_MIN_MS = 1500
-const IDLE_SPREAD_MS = 2000
-const IDLE_POWER = 0.9
-const WAKE_POWER = 1.4
-
 type Field = {
   host: HTMLElement
   /** Clips the canvas's one-cell overhang to the button's rounded shape. */
@@ -103,8 +93,6 @@ type Field = {
   stepMs: number
   fastUntil: number
   holdUntil: number
-  idle: boolean
-  nextDrop: number
 }
 
 const fields = new Map<HTMLElement, Field>()
@@ -159,8 +147,6 @@ function makeField(host: HTMLElement): Field | null {
     stepMs: STEP_MS,
     fastUntil: 0,
     holdUntil: 0,
-    idle: false,
-    nextDrop: 0,
   }
 }
 
@@ -190,10 +176,6 @@ function simulate(f: Field) {
 
 /** Paints a field and answers whether there is still anything moving in it. */
 function step(f: Field, now: number): boolean {
-  if (f.idle && now >= f.nextDrop) {
-    f.nextDrop = now + IDLE_MIN_MS + Math.random() * IDLE_SPREAD_MS
-    drop(f, 1 + Math.floor(Math.random() * (f.w - 2)), 1 + Math.floor(Math.random() * (f.h - 2)), IDLE_POWER)
-  }
   if (now >= f.nextStep) {
     simulate(f)
     f.stepped = now
@@ -245,7 +227,7 @@ function step(f: Field, now: number): boolean {
   // Held for a fixed time rather than until the water reads as still. A wave field passes through
   // near-zero every time it inverts, so asking "is anything still moving" catches it flat and
   // throws the ripple away in the middle of itself.
-  return f.idle || now < f.holdUntil
+  return now < f.holdUntil
 }
 
 function loop(now: number) {
@@ -350,39 +332,4 @@ function press(event: PointerEvent) {
 export function installRipples() {
   // Captured, so a button whose own handler stops the event still answers the press.
   window.addEventListener('pointerdown', press, { capture: true, passive: true })
-}
-
-/**
- * Holds a button's water open, idling, until it is asked to stop. For the one or two places where
- * the movement is the point rather than an answer to being touched.
- *
- * Deliberately not something a button opts into by a class: a field that never expires is the one
- * kind that can quietly cost frames forever, so it is held by a component that can see when it
- * should stop, and released by that same component.
- */
-export function keepRippling(host: HTMLElement | null, on: boolean) {
-  const had = host ? fields.get(host) : undefined
-  if (!on) {
-    // Left to run down on its own clock rather than cut off, so it ebbs instead of vanishing.
-    if (had) {
-      had.idle = false
-      had.holdUntil = performance.now() + HOLD_MS
-    }
-    return
-  }
-  if (!host || calmer.matches) return
-
-  let f = had
-  if (!f) {
-    const made = makeField(host)
-    if (!made) return
-    f = made
-    fields.set(host, f)
-    host.classList.add('gr-rippling')
-    drop(f, f.w >> 1, f.h >> 1, WAKE_POWER)
-  }
-  if (!f.clip.isConnected) host.append(f.clip)
-  f.idle = true
-  f.nextDrop = performance.now() + IDLE_MIN_MS
-  start()
 }
