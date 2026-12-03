@@ -213,95 +213,43 @@
 }
 
 /*
- * The press ripple. Rings spread from the point pressed and fade as they travel — one element,
- * animating transform and opacity, so it rides the compositor and never reaches layout.
+ * The press ripple: a canvas one pixel per cell of button, stretched over it without smoothing,
+ * so what the simulation in ripple.ts draws reads as pixels. Ported from the menu effect in
+ * krp_spectre.
  *
- * The wrapper is what clips, not the button: putting overflow on the button itself would cut off
- * anything it is meant to overflow, and these carry icons, badges and a sliding label.
+ * That one raises every child of the button to sit above its canvas. Here the button isolates
+ * instead and the canvas goes to z-index -1: inside a stacking context a negative child paints
+ * after the background and before the content, so the label and icons are already above it and
+ * nothing of theirs has to be restyled — which matters when one of these buttons positions a
+ * badge against a wrapper of its own.
+ *
+ * The canvas is sized to the button and rounded like it, so there is no overflow to hide. Putting
+ * overflow on the button itself would cut off the icons, badges and sliding label it is meant to
+ * overflow.
  */
 .gr-fill-soft,
 .gr-fill-muted {
   position: relative;
 }
 
-.gr-ripple {
+.gr-rippling {
+  isolation: isolate;
+}
+
+/* The muted buttons are near-black, so the same crest reads far hotter on them than on the red. */
+.gr-fill-muted > canvas.gr-ripple {
+  opacity: 0.7;
+}
+
+canvas.gr-ripple {
   position: absolute;
   inset: 0;
-  overflow: hidden;
+  z-index: -1;
+  width: 100%;
+  height: 100%;
   border-radius: inherit;
+  image-rendering: pixelated;
   pointer-events: none;
-}
-
-/*
- * A wavefront, not a spreading disc. Three rings sit in the outer third and the whole thing
- * scales up, so they travel outward together over water that is already calm behind them. The
- * leading ring is the strongest and each one behind it is weaker, which is the shape of the
- * decay in the sketch this came from — there amplitude is highest at the front and falls away
- * through the trail.
- *
- * A repeating gradient was the first try and reads as a bullseye: the ring count stays fixed
- * however far it has travelled, so the button fills with rings instead of being crossed by them.
- */
-.gr-ripple > span {
-  position: absolute;
-  border-radius: 50%;
-  transform: translate(-50%, -50%) scale(0.08);
-  background: radial-gradient(
-    circle,
-    rgba(255, 255, 255, 0) 50%,
-    rgba(255, 255, 255, 0.1) 60%,
-    rgba(255, 255, 255, 0) 68%,
-    rgba(255, 255, 255, 0.18) 80%,
-    rgba(255, 255, 255, 0) 87%,
-    rgba(255, 255, 255, 0.32) 95%,
-    rgba(255, 255, 255, 0) 100%
-  );
-  /*
-   * Two animations, because the front and its strength do different things. The sketch moves the
-   * front at a constant speed and decays amplitude on its own clock; easing the travel instead
-   * spends most of the distance in the first third and the ripple has left the button before it
-   * is bright enough to see.
-   */
-  animation:
-    gr-ripple-travel 620ms linear forwards,
-    gr-ripple-fade 620ms linear forwards;
-  will-change: transform, opacity;
-}
-
-/* Constant speed, out to the far corner. */
-@keyframes gr-ripple-travel {
-  from {
-    transform: translate(-50%, -50%) scale(0.08);
-  }
-  to {
-    transform: translate(-50%, -50%) scale(1);
-  }
-}
-
-/* Struck, then decaying — the stops trace an exponential rather than a straight line. */
-@keyframes gr-ripple-fade {
-  0% {
-    opacity: 0;
-  }
-  10% {
-    opacity: 0.85;
-  }
-  40% {
-    opacity: 0.5;
-  }
-  70% {
-    opacity: 0.2;
-  }
-  100% {
-    opacity: 0;
-  }
-}
-
-/* Asked for less movement, this is the first thing to go: it says nothing the press does not. */
-@media (prefers-reduced-motion: reduce) {
-  .gr-ripple {
-    display: none;
-  }
 }
 
 .gr-fill-muted {
